@@ -54,6 +54,8 @@ from pyspark.sql.types import (
     StructType, StructField, StringType, TimestampType, MapType
 )
 import os
+import time
+from pyspark.sql import Window
 
 # ── Paths ──────────────────────────────────────────────────────────────────────
 BASE_DIR   = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -74,8 +76,14 @@ def get_spark_session() -> SparkSession:
       - Configure for local mode with all available cores
       - Set log level to WARN to reduce noise
     """
-    # YOUR CODE HERE
-    spark = None
+    spark = (
+        SparkSession.builder
+        .appName("PresightEventsProcessing")
+        .master("local[*]")
+        .config("spark.sql.session.timeZone", "UTC")
+        .getOrCreate()
+    )
+    spark.sparkContext.setLogLevel("WARN")
 
     return spark
 
@@ -103,8 +111,20 @@ def load_events(spark: SparkSession, events_dir: str):
       - Cast the payload field appropriately
       - Return the raw DataFrame
     """
-    # YOUR CODE HERE
-    return None
+    schema = StructType([
+        StructField("event_id", StringType(), True),
+        StructField("event_type", StringType(), True),
+        StructField("project_id", StringType(), True),
+        StructField("user_id", StringType(), True),
+        StructField("timestamp", TimestampType(), True),
+        StructField("payload", MapType(StringType(), StringType()), True),
+    ])
+
+    df = spark.read.schema(schema).json(os.path.join(events_dir, "events_*.jsonl"))
+
+    print(f"Loaded {df.count()} raw events")
+
+    return df
 
 
 # ==============================================================================
@@ -123,7 +143,34 @@ def validate_events(df):
       - Log the count of rows dropped at each step
       - Return the cleaned DataFrame
     """
-    # YOUR CODE HERE
+    count_start = df.count()
+    print(f"Rows at start: {count_start}")
+
+    # 1. Drop rows where event_id or user_id is null
+    df = df.dropna(subset=["event_id", "user_id"])
+    count_after_nulls = df.count()
+    print(f"After dropping null event_id/user_id: {count_after_nulls} "
+          f"(dropped {count_start - count_after_nulls})")
+
+    # 2. Remove duplicate event_ids, keeping the earliest by timestamp
+    window = Window.partitionBy("event_id").orderBy(F.col("timestamp").asc())
+    df = (
+        df.withColumn("_row_num", F.row_number().over(window))
+          .filter(F.col("_row_num") == 1)
+          .drop("_row_num")
+    )
+    count_after_dedup = df.count()
+    print(f"After removing duplicate event_ids: {count_after_dedup} "
+          f"(dropped {count_after_nulls - count_after_dedup})")
+
+    # 3. Add derived columns
+    df = (
+        df.withColumn("event_date", F.to_date("timestamp"))
+          .withColumn("event_hour", F.hour("timestamp"))
+          .withColumn("event_month", F.date_format("timestamp", "yyyy-MM"))
+    )
+
+    print(f"Final clean row count: {df.count()}")
     return df
 
 
@@ -146,8 +193,20 @@ def project_activity_summary(df):
       - For task_completions: count rows where event_type = 'task_completed'
       - Sort by total_events descending
     """
-    # YOUR CODE HERE
-    return None
+    return (
+        df.filter(F.col("project_id").isNotNull())
+          .groupBy("project_id")
+          .agg(
+              F.count("*").alias("total_events"),
+              F.sum(F.when(F.col("event_type") == "escalation_raised", 1).otherwise(0)).alias("escalation_count"),
+              F.sum(F.when(F.col("event_type") == "task_completed", 1).otherwise(0)).alias("task_completions"),
+              F.sum(F.when(F.col("event_type") == "document_uploaded", 1).otherwise(0)).alias("document_uploads"),
+              F.max("timestamp").alias("last_event_timestamp"),
+              F.countDistinct("user_id").alias("unique_users"),
+              F.countDistinct("event_type").alias("unique_event_types"),
+          )
+          .orderBy(F.col("total_events").desc())
+    )
 
 
 def user_activity_summary(df):
@@ -162,8 +221,19 @@ def user_activity_summary(df):
       - projects_touched = count of distinct project_ids per user (excluding nulls)
       - last_active = max timestamp per user
     """
-    # YOUR CODE HERE
-    return None
+    return (
+        df.groupBy("user_id")
+          .agg(
+              F.sum(F.when(F.col("event_type") == "login", 1).otherwise(0)).alias("login_count"),
+              F.sum(F.when(F.col("event_type") == "logout", 1).otherwise(0)).alias("logout_count"),
+              F.sum(F.when(~F.col("event_type").isin("login", "logout"), 1).otherwise(0)).alias("actions_taken"),
+              F.countDistinct("project_id").alias("projects_touched"),
+              F.min("timestamp").alias("first_active"),
+              F.max("timestamp").alias("last_active"),
+              F.countDistinct("event_date").alias("active_days"),
+          )
+          .orderBy(F.col("actions_taken").desc())
+    )
 
 
 def escalation_log(df):
@@ -182,8 +252,57 @@ def escalation_log(df):
       - Compute resolution_time_hours = (resolved_at - raised_at) in hours
       - Set resolved = True/False based on whether a matching resolved event exists
     """
-    # YOUR CODE HERE
-    return None
+    raised = (
+        df.filter(F.col("event_type") == "escalation_raised")
+          .select(
+              "event_id",
+              "project_id",
+              F.col("user_id").alias("raised_by"),
+              F.col("timestamp").alias("raised_at"),
+              F.col("payload")["severity"].alias("severity"),
+          )
+    )
+
+    resolved = (
+        df.filter(F.col("event_type") == "escalation_resolved")
+          .select(
+              F.col("project_id").alias("res_project_id"),
+              F.col("timestamp").alias("resolved_at"),
+              F.col("payload")["resolved_by"].alias("resolved_by"),
+          )
+    )
+
+    # For each raise, find the time of the next raise on the same project
+    project_window = Window.partitionBy("project_id").orderBy("raised_at")
+    raised = raised.withColumn("next_raised_at", F.lead("raised_at").over(project_window))
+
+    # Match a resolution if it is on the same project, after the raise,
+    # and before the next raise on that project
+    match_condition = (
+        (F.col("project_id") == F.col("res_project_id"))
+        & (F.col("resolved_at") >= F.col("raised_at"))
+        & (F.col("next_raised_at").isNull() | (F.col("resolved_at") < F.col("next_raised_at")))
+    )
+    joined = raised.join(resolved, match_condition, "left")
+
+    # If several resolutions fall in the window, keep the earliest
+    first_window = Window.partitionBy("event_id").orderBy(F.col("resolved_at").asc())
+    joined = (
+        joined.withColumn("_rn", F.row_number().over(first_window))
+              .filter(F.col("_rn") == 1)
+              .drop("_rn")
+    )
+
+    return (
+        joined.select(
+            "event_id", "project_id", "raised_by", "raised_at", "severity",
+            F.col("resolved_at").isNotNull().alias("resolved"),
+            "resolved_by", "resolved_at",
+            F.round(
+                (F.unix_timestamp("resolved_at") - F.unix_timestamp("raised_at")) / 3600, 2
+            ).alias("resolution_time_hours"),
+        ).orderBy("raised_at")
+    )
 
 
 def daily_event_volume(df):
@@ -197,28 +316,49 @@ def daily_event_volume(df):
       - Group by event_date and event_type
       - Sort by event_date asc, event_count desc
     """
-    # YOUR CODE HERE
-    return None
+    daily = df.groupBy("event_date", "event_type").agg(F.count("*").alias("event_count"))
+
+    cumulative_window = (
+        Window.partitionBy("event_type")
+              .orderBy("event_date")
+              .rowsBetween(Window.unboundedPreceding, Window.currentRow)
+    )
+
+    return (
+        daily.withColumn("cumulative_count", F.sum("event_count").over(cumulative_window))
+             .orderBy(F.col("event_date").asc(), F.col("event_count").desc())
+    )
+
+
+def peak_usage_analysis(df):
+    """Top 20 busiest date + hour combinations."""
+    return (
+        df.groupBy("event_date", "event_hour")
+          .agg(
+              F.count("*").alias("total_events"),
+              F.countDistinct("user_id").alias("unique_users"),
+              F.countDistinct("event_type").alias("event_types_per_hour"),
+          )
+          .orderBy(F.col("total_events").desc())
+          .limit(20)
+    )
 
 
 # ==============================================================================
 # STEP 5 — Write outputs
 # ==============================================================================
 
-def write_parquet(df, name: str, output_dir: str):
-    """
-    Write a DataFrame to Parquet.
-
-    TODO:
-      - Write to output_dir/name/
-      - Use overwrite mode
-      - Partition project_activity_summary and daily_event_volume by event_date
-        (for the tables that have that column)
-      - Print row count after writing
-    """
+def write_parquet(df, name: str, output_dir: str, partition_by=None):
     path = os.path.join(output_dir, name)
-    # YOUR CODE HERE
-    pass
+
+    writer = df.coalesce(1).write.mode("overwrite")
+    if partition_by:
+        writer = writer.partitionBy(partition_by)
+    writer.parquet(path)
+
+    row_count = df.sparkSession.read.parquet(path).count()
+    print(f"Wrote {name}: {row_count} rows -> {path}")
+    return row_count
 
 
 # ==============================================================================
@@ -226,22 +366,42 @@ def write_parquet(df, name: str, output_dir: str):
 # ==============================================================================
 
 def run_pipeline():
+    pipeline_start = time.time()
     os.makedirs(OUTPUT_DIR, exist_ok=True)
 
     spark = get_spark_session()
 
-    raw         = load_events(spark, EVENTS_DIR)
-    clean       = validate_events(raw)
+    t = time.time()
+    raw   = load_events(spark, EVENTS_DIR)
+    clean = validate_events(raw).cache()
+    total_rows = clean.count()
+    load_time = time.time() - t
 
-    proj_summary  = project_activity_summary(clean)
-    user_summary  = user_activity_summary(clean)
-    esc_log       = escalation_log(clean)
-    daily_vol     = daily_event_volume(clean)
+    tables = [
+        ("project_activity_summary", project_activity_summary(clean), None),
+        ("user_activity_summary",    user_activity_summary(clean),    None),
+        ("escalation_log",           escalation_log(clean),           "severity"),
+        ("daily_event_volume",       daily_event_volume(clean),       "event_date"),
+        ("peak_usage_analysis",      peak_usage_analysis(clean),      None),
+    ]
 
-    write_parquet(proj_summary, "project_activity_summary", OUTPUT_DIR)
-    write_parquet(user_summary, "user_activity_summary",    OUTPUT_DIR)
-    write_parquet(esc_log,      "escalation_log",           OUTPUT_DIR)
-    write_parquet(daily_vol,    "daily_event_volume",       OUTPUT_DIR)
+    timings = {}
+    for name, df, partition_by in tables:
+        t = time.time()
+        write_parquet(df, name, OUTPUT_DIR, partition_by)
+        timings[name] = time.time() - t
+
+    total_time = time.time() - pipeline_start
+
+    print("=" * 55)
+    print("PERFORMANCE BASELINE")
+    print("=" * 55)
+    print(f"Load + clean:  {load_time:.2f}s")
+    for name, seconds in timings.items():
+        print(f"{name}: {seconds:.2f}s")
+    print(f"Total execution time: {total_time:.2f}s")
+    print(f"Total rows processed: {total_rows}")
+    print(f"Events processed per second: {total_rows / total_time:,.0f}")
 
     spark.stop()
     print("Spark pipeline complete.")

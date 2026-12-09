@@ -70,8 +70,15 @@ def load_projects(filepath: str) -> pd.DataFrame:
     """
     logger.info("Loading projects data...")
 
-    # YOUR CODE HERE
-    df = None
+    df = pd.read_csv(filepath)
+    df['start_date'] = pd.to_datetime(df['start_date'], errors='coerce')
+    df['end_date'] = pd.to_datetime(df['end_date'], errors='coerce')
+
+    df['budget_variance'] = df['actual_cost'] - df['budget']
+    df['is_over_budget'] = df['actual_cost'] > df['budget']
+    df['duration_days'] = (df['end_date'] - df['start_date']).dt.days
+
+    logger.info(f"Loaded {len(df)} project rows")
 
     return df
 
@@ -100,7 +107,35 @@ def transform_projects(df: pd.DataFrame) -> pd.DataFrame:
         "On Hold": "Pending"
     }
 
-    # YOUR CODE HERE
+    # Standardise status: strip whitespace, consistent title case
+    df['status'] = df['status'].str.strip().str.title()
+
+    # Replace missing budget/actual_cost with 0
+    df['budget'] = df['budget'].fillna(0)
+    df['actual_cost'] = df['actual_cost'].fillna(0)
+
+    # Recompute is_over_budget now that nulls are handled
+    df['is_over_budget'] = df['actual_cost'] > df['budget']
+
+    # Map status to status_category using the dictionary above
+    df['status_category'] = df['status'].map(status_map)
+
+    # Budget utilisation % — handle divide-by-zero using .where()
+    df['budget_utilisation_pct'] = (df['actual_cost'] / df['budget'].replace(0, pd.NA)) * 100
+    df['budget_utilisation_pct'] = df['budget_utilisation_pct'].fillna(0)
+
+    # Risk level based on combined logic
+    def get_risk(row):
+        if row['priority'] == 'Critical' or row['is_over_budget']:
+            return 'High'
+        elif row['priority'] == 'High' or row['budget_utilisation_pct'] > 90:
+            return 'Medium'
+        else:
+            return 'Low'
+
+    df['risk_level'] = df.apply(get_risk, axis=1)
+
+    logger.info(f"Transformed {len(df)} project rows")
 
     return df
 
@@ -120,8 +155,12 @@ def load_employees(filepath: str) -> pd.DataFrame:
     """
     logger.info("Loading employees data...")
 
-    # YOUR CODE HERE
-    df = None
+    df = pd.read_csv(filepath)
+
+    logger.info(f"Loaded {len(df)} employee rows")
+    logger.info(f"Columns: {list(df.columns)}")
+    logger.info(f"Null counts per column:\n{df.isna().sum()}")
+    
 
     return df
 
@@ -146,16 +185,29 @@ def clean_employees(df: pd.DataFrame) -> pd.DataFrame:
     """
     logger.info("Cleaning employees data...")
 
-    # Issue 1: <describe what you found>
-    # YOUR CODE HERE
+    # Issue 1: Missing email addresses (10 rows) 
+    missing_email = df['email'].isna() | (df['email'] == '')
+    logger.info(f"Issue 1 - Missing emails: {missing_email.sum()} rows")
+    df.loc[missing_email, 'email'] = 'unknown@presight.ai'
 
-    # Issue 2: <describe what you found>
-    # YOUR CODE HERE
+    # Issue 2: Invalid hire_date sentinel values (-999 and 99999-01-01)
+    invalid_date_mask = df['hire_date'].isin(['-999', '99999-01-01'])
+    logger.info(f"Issue 2 - Invalid hire_date placeholders: {invalid_date_mask.sum()} rows")
+    df.loc[invalid_date_mask, 'hire_date'] = pd.NaT
+    df['hire_date'] = pd.to_datetime(df['hire_date'], errors='coerce')
 
-    # Issue 3: <describe what you found>
-    # YOUR CODE HERE
+    # Issue 3: Negative years_experience (impossible value)
+    negative_exp = df['years_experience'] < 0
+    logger.info(f"Issue 3 - Negative years_experience: {negative_exp.sum()} rows")
+    df.loc[negative_exp, 'years_experience'] = 0
 
-    # Add more as needed...
+    # Issue 4: Junior-level salary far exceeds normal range (data entry error)
+    junior_high_salary = (df['level'] == 'Junior') & (df['salary'] > 20000)
+    logger.info(f"Issue 4 - Junior salary outliers: {junior_high_salary.sum()} rows")
+    junior_median_salary = df[(df['level'] == 'Junior') & (~junior_high_salary)]['salary'].median()
+    df.loc[junior_high_salary, 'salary'] = junior_median_salary
+
+    logger.info(f"Cleaning complete. Final row count: {len(df)}")
 
     return df
 
@@ -177,8 +229,11 @@ def load_transactions(filepath: str) -> pd.DataFrame:
     """
     logger.info("Loading transactions data...")
 
-    # YOUR CODE HERE
-    df = None
+    df = pd.read_json(filepath)
+    df['transaction_date'] = pd.to_datetime(df['transaction_date'], errors='coerce')
+
+    logger.info(f"Loaded {len(df)} transaction rows")
+    logger.info(f"Null counts:\n{df.isna().sum()}")
 
     return df
 
@@ -200,7 +255,29 @@ def enrich_transactions(
     """
     logger.info("Enriching transactions...")
 
-    # YOUR CODE HERE
+    # Join project_name and department from projects via project_id
+    transactions = transactions.merge(
+        projects[['project_id', 'project_name', 'department']],
+        on='project_id',
+        how='left'
+    )
+
+    # Join approver full_name from employees via approved_by = employee_id
+    transactions = transactions.merge(
+        employees[['employee_id', 'full_name']].rename(columns={'full_name': 'approver_name'}),
+        left_on='approved_by',
+        right_on='employee_id',
+        how='left'
+    )
+    transactions = transactions.drop(columns=['employee_id'])
+
+    # is_approved: True if approved_by is not null
+    transactions['is_approved'] = transactions['approved_by'].notna()
+
+    # amount_aed: amount cast to float, nulls -> 0.0
+    transactions['amount_aed'] = transactions['amount'].astype(float).fillna(0.0)
+
+    logger.info(f"Enriched {len(transactions)} transaction rows")
 
     return transactions
 
@@ -218,7 +295,15 @@ def write_outputs(projects: pd.DataFrame, employees: pd.DataFrame, transactions:
     """
     logger.info("Writing outputs...")
 
-    # YOUR CODE HERE
+    projects.to_csv(os.path.join(OUTPUT_DIR, "projects_clean.csv"), index=False)
+    logger.info(f"Wrote projects_clean.csv ({len(projects)} rows)")
+
+    employees.to_csv(os.path.join(OUTPUT_DIR, "employees_clean.csv"), index=False)
+    logger.info(f"Wrote employees_clean.csv ({len(employees)} rows)")
+
+    transactions.to_csv(os.path.join(OUTPUT_DIR, "transactions_clean.csv"), index=False)
+    logger.info(f"Wrote transactions_clean.csv ({len(transactions)} rows)")
+
     pass
 
 
