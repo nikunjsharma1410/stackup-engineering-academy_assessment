@@ -1,0 +1,10 @@
+outputs/
+.git/
+__pycache__/
+*.pyc
+venv/
+.DS_Store
+datasets/events_stream/
+solutions/
+docs/
+tasks/

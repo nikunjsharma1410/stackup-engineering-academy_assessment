@@ -47,8 +47,8 @@ logger = logging.getLogger(__name__)
 
 # ── Paths ──────────────────────────────────────────────────────────────────────
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA_DIR = os.path.join(BASE_DIR, "datasets")
-OUTPUT_DIR = os.path.join(BASE_DIR, "outputs")
+DATA_DIR = os.environ.get("DATA_DIR", os.path.join(BASE_DIR, "datasets"))
+OUTPUT_DIR = os.environ.get("OUTPUT_DIR", os.path.join(BASE_DIR, "outputs"))
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 
