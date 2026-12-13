@@ -47,8 +47,8 @@ logger = logging.getLogger(__name__)
 
 # ── Paths ──────────────────────────────────────────────────────────────────────
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA_DIR = os.environ.get("DATA_DIR", os.path.join(BASE_DIR, "datasets"))
-OUTPUT_DIR = os.environ.get("OUTPUT_DIR", os.path.join(BASE_DIR, "outputs"))
+DATA_DIR = os.path.join(BASE_DIR, "datasets")
+OUTPUT_DIR = os.path.join(BASE_DIR, "outputs")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 
@@ -70,15 +70,8 @@ def load_projects(filepath: str) -> pd.DataFrame:
     """
     logger.info("Loading projects data...")
 
-    df = pd.read_csv(filepath)
-    df['start_date'] = pd.to_datetime(df['start_date'], errors='coerce')
-    df['end_date'] = pd.to_datetime(df['end_date'], errors='coerce')
-
-    df['budget_variance'] = df['actual_cost'] - df['budget']
-    df['is_over_budget'] = df['actual_cost'] > df['budget']
-    df['duration_days'] = (df['end_date'] - df['start_date']).dt.days
-
-    logger.info(f"Loaded {len(df)} project rows")
+    # YOUR CODE HERE
+    df = None
 
     return df
 
@@ -107,36 +100,7 @@ def transform_projects(df: pd.DataFrame) -> pd.DataFrame:
         "On Hold": "Pending"
     }
 
-    # Standardise status: strip whitespace, consistent title case
-    df['status'] = df['status'].str.strip().str.title()
-
-    # Replace missing budget/actual_cost with 0
-    df['budget'] = df['budget'].fillna(0)
-    df['actual_cost'] = df['actual_cost'].fillna(0)
-
-    # Recompute budget_variance and is_over_budget now that nulls are handled
-    df['budget_variance'] = df['actual_cost'] - df['budget']
-    df['is_over_budget'] = df['actual_cost'] > df['budget']
-
-    # Map status to status_category using the dictionary above
-    df['status_category'] = df['status'].map(status_map)
-
-    # Budget utilisation % — handle divide-by-zero using .where()
-    df['budget_utilisation_pct'] = (df['actual_cost'] / df['budget'].replace(0, pd.NA)) * 100
-    df['budget_utilisation_pct'] = df['budget_utilisation_pct'].fillna(0)
-
-    # Risk level based on combined logic
-    def get_risk(row):
-        if row['priority'] == 'Critical' or row['is_over_budget']:
-            return 'High'
-        elif row['priority'] == 'High' or row['budget_utilisation_pct'] > 90:
-            return 'Medium'
-        else:
-            return 'Low'
-
-    df['risk_level'] = df.apply(get_risk, axis=1)
-
-    logger.info(f"Transformed {len(df)} project rows")
+    # YOUR CODE HERE
 
     return df
 
@@ -156,12 +120,8 @@ def load_employees(filepath: str) -> pd.DataFrame:
     """
     logger.info("Loading employees data...")
 
-    df = pd.read_csv(filepath)
-
-    logger.info(f"Loaded {len(df)} employee rows")
-    logger.info(f"Columns: {list(df.columns)}")
-    logger.info(f"Null counts per column:\n{df.isna().sum()}")
-    
+    # YOUR CODE HERE
+    df = None
 
     return df
 
@@ -186,29 +146,16 @@ def clean_employees(df: pd.DataFrame) -> pd.DataFrame:
     """
     logger.info("Cleaning employees data...")
 
-    # Issue 1: Missing email addresses (10 rows) 
-    missing_email = df['email'].isna() | (df['email'] == '')
-    logger.info(f"Issue 1 - Missing emails: {missing_email.sum()} rows")
-    df.loc[missing_email, 'email'] = 'unknown@presight.ai'
+    # Issue 1: <describe what you found>
+    # YOUR CODE HERE
 
-    # Issue 2: Invalid hire_date sentinel values (-999 and 99999-01-01)
-    invalid_date_mask = df['hire_date'].isin(['-999', '99999-01-01'])
-    logger.info(f"Issue 2 - Invalid hire_date placeholders: {invalid_date_mask.sum()} rows")
-    df.loc[invalid_date_mask, 'hire_date'] = pd.NaT
-    df['hire_date'] = pd.to_datetime(df['hire_date'], errors='coerce')
+    # Issue 2: <describe what you found>
+    # YOUR CODE HERE
 
-    # Issue 3: Negative years_experience (impossible value)
-    negative_exp = df['years_experience'] < 0
-    logger.info(f"Issue 3 - Negative years_experience: {negative_exp.sum()} rows")
-    df.loc[negative_exp, 'years_experience'] = 0
+    # Issue 3: <describe what you found>
+    # YOUR CODE HERE
 
-    # Issue 4: Junior-level salary far exceeds normal range (data entry error)
-    junior_high_salary = (df['level'] == 'Junior') & (df['salary'] > 20000)
-    logger.info(f"Issue 4 - Junior salary outliers: {junior_high_salary.sum()} rows")
-    junior_median_salary = df[(df['level'] == 'Junior') & (~junior_high_salary)]['salary'].median()
-    df.loc[junior_high_salary, 'salary'] = junior_median_salary
-
-    logger.info(f"Cleaning complete. Final row count: {len(df)}")
+    # Add more as needed...
 
     return df
 
@@ -230,11 +177,8 @@ def load_transactions(filepath: str) -> pd.DataFrame:
     """
     logger.info("Loading transactions data...")
 
-    df = pd.read_json(filepath)
-    df['transaction_date'] = pd.to_datetime(df['transaction_date'], errors='coerce')
-
-    logger.info(f"Loaded {len(df)} transaction rows")
-    logger.info(f"Null counts:\n{df.isna().sum()}")
+    # YOUR CODE HERE
+    df = None
 
     return df
 
@@ -256,29 +200,7 @@ def enrich_transactions(
     """
     logger.info("Enriching transactions...")
 
-    # Join project_name and department from projects via project_id
-    transactions = transactions.merge(
-        projects[['project_id', 'project_name', 'department']],
-        on='project_id',
-        how='left'
-    )
-
-    # Join approver full_name from employees via approved_by = employee_id
-    transactions = transactions.merge(
-        employees[['employee_id', 'full_name']].rename(columns={'full_name': 'approver_name'}),
-        left_on='approved_by',
-        right_on='employee_id',
-        how='left'
-    )
-    transactions = transactions.drop(columns=['employee_id'])
-
-    # is_approved: True if approved_by is not null
-    transactions['is_approved'] = transactions['approved_by'].notna()
-
-    # amount_aed: amount cast to float, nulls -> 0.0
-    transactions['amount_aed'] = transactions['amount'].astype(float).fillna(0.0)
-
-    logger.info(f"Enriched {len(transactions)} transaction rows")
+    # YOUR CODE HERE
 
     return transactions
 
@@ -296,15 +218,7 @@ def write_outputs(projects: pd.DataFrame, employees: pd.DataFrame, transactions:
     """
     logger.info("Writing outputs...")
 
-    projects.to_csv(os.path.join(OUTPUT_DIR, "projects_clean.csv"), index=False)
-    logger.info(f"Wrote projects_clean.csv ({len(projects)} rows)")
-
-    employees.to_csv(os.path.join(OUTPUT_DIR, "employees_clean.csv"), index=False)
-    logger.info(f"Wrote employees_clean.csv ({len(employees)} rows)")
-
-    transactions.to_csv(os.path.join(OUTPUT_DIR, "transactions_clean.csv"), index=False)
-    logger.info(f"Wrote transactions_clean.csv ({len(transactions)} rows)")
-
+    # YOUR CODE HERE
     pass
 
 
@@ -312,275 +226,42 @@ def write_outputs(projects: pd.DataFrame, employees: pd.DataFrame, transactions:
 # TASK 4.3 — Data quality check framework
 # ==============================================================================
 
-# ── Data quality rules (edit these to add or change checks, not the code) ──────
-DQ_CONFIG = {
-    "projects": {
-        "completeness_threshold": 0.90,
-        "completeness_overrides": {},
-        "required_when": {
-            "start_date": {"column": "status", "values": ["In Progress", "Completed"]},
-            "end_date": {"column": "status", "values": ["Completed"]},
-            "duration_days": {"column": "status", "values": ["Completed"]},
-        },
-        "pk_columns": ["project_id"],
-        "numeric_ranges": {
-            "budget": {"min": 0, "max": 10_000_000},
-            "actual_cost": {"min": 0, "max": 10_000_000},
-        },
-        "date_columns": ["start_date", "end_date"],
-        "min_date": "2000-01-01",
-        "no_future_dates": [],
-        "consistency_rules": [
-            {"type": "before", "columns": ["start_date", "end_date"]},
-            {"type": "non_negative", "column": "actual_cost"},
-        ],
-        "foreign_keys": {
-            "project_manager_id": ("employees", "employee_id"),
-        },
-    },
-    "employees": {
-        "completeness_threshold": 0.85,
-        "completeness_overrides": {},
-        "pk_columns": ["employee_id"],
-        "numeric_ranges": {
-            "salary": {"min": 10_000, "max": 100_000},
-            "years_experience": {"min": 0, "max": 50},
-        },
-        "date_columns": ["hire_date"],
-        "min_date": "1990-01-01",
-        "no_future_dates": ["hire_date"],
-        "consistency_rules": [
-            {"type": "non_negative", "column": "years_experience"},
-            {
-                "type": "salary_by_level",
-                "salary_column": "salary",
-                "level_column": "level",
-                "ranges": {
-                    "Junior": [10_000, 20_000],
-                    "Mid": [15_000, 26_000],
-                    "Senior": [24_000, 38_000],
-                    "Lead": [36_000, 52_000],
-                    "Director": [48_000, 72_000],
-                },
-            },
-        ],
-        "foreign_keys": {},
-    },
-    "transactions": {
-        "completeness_threshold": 0.90,
-        "completeness_overrides": {"notes": 0.70},
-        "pk_columns": ["transaction_id"],
-        "numeric_ranges": {
-            "amount": {"min": 0, "max": 10_000_000},
-        },
-        "date_columns": ["transaction_date"],
-        "min_date": "2000-01-01",
-        "no_future_dates": ["transaction_date"],
-        "consistency_rules": [
-                  {"type": "non_negative", "column": "amount"},
-        ],
-        "foreign_keys": {
-            "project_id": ("projects", "project_id"),
-            "approved_by": ("employees", "employee_id"),
-        },
-    },
-}
+def run_data_quality_checks(df: pd.DataFrame, dataset_name: str) -> dict:
+    """
+    Run a suite of data quality checks on a DataFrame.
 
+    Implement AT LEAST the following checks:
+      1. Completeness   — what % of values are non-null per column?
+      2. Uniqueness     — are primary key columns unique?
+      3. Validity       — do numeric columns fall within expected ranges?
+      4. Consistency    — do date columns follow logical ordering (start < end)?
+      5. Referential integrity — do foreign keys exist in the referenced table?
+                                 (implement this in the pipeline function below)
 
-def check_completeness(df, config):
-    """Share of non-null values per column; fail columns below their threshold."""
-    threshold = config["completeness_threshold"]
-    overrides = config.get("completeness_overrides", {})
-    conditional = config.get("required_when", {})
-
-    ratios = (1 - df.isna().mean()).round(4)
-
-    # For columns that are only required in some situations, measure
-    # completeness just on the rows where the value is expected
-    for col, rule in conditional.items():
-        in_scope = df[rule["column"]].isin(rule["values"])
-        ratios[col] = round(df.loc[in_scope, col].notna().mean(), 4) if in_scope.any() else 1.0
-
-    failed = [col for col, ratio in ratios.items() if ratio < overrides.get(col, threshold)]
-    return {
-        "status": "FAIL" if failed else "PASS",
-        "details": ratios.to_dict(),
-        "failed_columns": failed,
-        "conditional_columns": list(conditional),
-    }
-
-
-def check_uniqueness(df, config):
-    """Primary key column(s) must not contain duplicate rows."""
-    pk = config["pk_columns"]
-    total = len(df)
-    duplicates = int(df.duplicated(subset=pk).sum())
-    return {
-        "status": "FAIL" if duplicates else "PASS",
-        "details": f"{', '.join(pk)}: {total - duplicates} unique / {total} total",
-    }
-
-
-def check_numeric_validity(df, config):
-    """Numeric columns must stay inside the min/max range set in the config."""
-    problems = []
-    for col, limits in config["numeric_ranges"].items():
-        values = pd.to_numeric(df[col], errors="coerce")
-        below = int((values < limits["min"]).sum())
-        above = int((values > limits["max"]).sum())
-        if below:
-            problems.append(f"{col}: {below} values below minimum ({limits['min']})")
-        if above:
-            problems.append(f"{col}: {above} values above maximum ({limits['max']})")
-    return {
-        "status": "FAIL" if problems else "PASS",
-        "details": "; ".join(problems) if problems else "All values within range",
-    }
-
-
-def check_date_validity(df, config):
-    """Dates must parse, not be absurdly old, and (where configured) not be in the future."""
-    min_date = pd.Timestamp(config.get("min_date", "1900-01-01"))
-    no_future = config.get("no_future_dates", [])
-    today = pd.Timestamp.now()
-    problems = []
-    for col in config["date_columns"]:
-        if col not in df.columns:
-            problems.append(f"{col}: column not found")
-            continue
-        parsed = pd.to_datetime(df[col], errors="coerce")
-        unparseable = int((df[col].notna() & parsed.isna()).sum())
-        too_old = int((parsed < min_date).sum())
-        future = int((parsed > today).sum()) if col in no_future else 0
-        if unparseable:
-            problems.append(f"{col}: {unparseable} values are not valid dates")
-        if too_old:
-            problems.append(f"{col}: {too_old} dates before {min_date.date()}")
-        if future:
-            problems.append(f"{col}: {future} dates in the future")
-    return {
-        "status": "FAIL" if problems else "PASS",
-        "details": "; ".join(problems) if problems else "All dates valid and in range",
-    }
-
-
-def check_consistency(df, config):
-    """Cross-column business rules, defined as a list in the config."""
-    problems = []
-    for rule in config.get("consistency_rules", []):
-        kind = rule["type"]
-        if kind == "before":
-            first, second = rule["columns"]
-            a = pd.to_datetime(df[first], errors="coerce")
-            b = pd.to_datetime(df[second], errors="coerce")
-            bad = int((a > b).sum())  # same-day start and end counts as valid
-            if bad:
-                problems.append(f"{bad} rows where {first} is after {second}")
-        elif kind == "non_negative":
-            col = rule["column"]
-            bad = int((pd.to_numeric(df[col], errors="coerce") < 0).sum())
-            if bad:
-                problems.append(f"{col}: {bad} negative values")
-        elif kind == "salary_by_level":
-            salary = pd.to_numeric(df[rule["salary_column"]], errors="coerce")
-            bad = 0
-            for level, (low, high) in rule["ranges"].items():
-                in_level = df[rule["level_column"]] == level
-                bad += int((in_level & ((salary < low) | (salary > high))).sum())
-            if bad:
-                problems.append(f"{bad} employees with salary outside the range for their level")
-    return {
-        "status": "FAIL" if problems else "PASS",
-        "details": "; ".join(problems) if problems else "All consistency rules satisfied",
-    }
-
-
-def check_referential_integrity(df, config, reference_tables):
-    """Every foreign key value must exist in the table it points to."""
-    foreign_keys = config.get("foreign_keys", {})
-    if not foreign_keys:
-        return {"status": "PASS", "details": "No foreign keys configured"}
-    problems = []
-    for col, (ref_table, ref_col) in foreign_keys.items():
-        if not reference_tables or ref_table not in reference_tables:
-            problems.append(f"{col}: reference table '{ref_table}' not provided")
-            continue
-        valid_ids = set(reference_tables[ref_table][ref_col].dropna())
-        values = df[col].dropna()
-        orphans = int((~values.isin(valid_ids)).sum())
-        if orphans:
-            problems.append(f"{col}: {orphans} values not found in {ref_table}.{ref_col}")
-    return {
-        "status": "FAIL" if problems else "PASS",
-        "details": "; ".join(problems) if problems else "All foreign keys found in their reference tables",
-    }
-
-
-def run_data_quality_checks(df: pd.DataFrame, dataset_name: str, reference_tables=None) -> dict:
-    """Run every configured check on a DataFrame and return a summary dict."""
+    TODO:
+      - Run each check
+      - Return a dict with check name → result (pass/fail + details)
+      - Log a warning for any failed check
+    """
     logger.info(f"Running data quality checks on: {dataset_name}")
-    config = DQ_CONFIG[dataset_name]
 
-    results = {
-        "completeness": check_completeness(df, config),
-        "uniqueness": check_uniqueness(df, config),
-        "validity_numeric": check_numeric_validity(df, config),
-        "validity_date": check_date_validity(df, config),
-        "consistency": check_consistency(df, config),
-        "referential_integrity": check_referential_integrity(df, config, reference_tables),
-    }
+    results = {}
 
-    for name, result in results.items():
-        if result["status"] == "FAIL":
-            logger.warning("DQ FAIL [%s] %s: %s", dataset_name, name,
-                           result.get("failed_columns") or result["details"])
+    # Check 1: Completeness
+    # YOUR CODE HERE
 
-    passed = sum(1 for r in results.values() if r["status"] == "PASS")
-    return {
-        "dataset_name": dataset_name,
-        "checks_run": len(results),
-        "checks_passed": passed,
-        "checks_failed": len(results) - passed,
-        "results": results,
-    }
+    # Check 2: Uniqueness
+    # YOUR CODE HERE
 
-def write_dq_report(dq_result: dict, output_dir: str):
-    """Write a human-readable markdown report for one dataset's DQ results."""
-    name = dq_result["dataset_name"]
-    lines = [
-        f"# Data Quality Report: {name}",
-        "",
-        f"Run at {datetime.utcnow().strftime('%Y-%m-%d %H:%M')} UTC. "
-        f"Checks run: {dq_result['checks_run']}, passed: {dq_result['checks_passed']}, "
-        f"failed: {dq_result['checks_failed']}.",
-        "",
-        "| Check | Status | Details |",
-        "|---|---|---|",
-    ]
+    # Check 3: Validity
+    # YOUR CODE HERE
 
-    for check, result in dq_result["results"].items():
-        if result.get("failed_columns"):
-            details = "Below threshold: " + ", ".join(result["failed_columns"])
-        elif isinstance(result["details"], dict):
-            column, ratio = min(result["details"].items(), key=lambda item: item[1])
-            details = f"All columns meet their threshold (lowest: {column} at {ratio:.1%})"
-        else:
-            details = result["details"]
-        lines.append(f"| {check} | {result['status']} | {details} |")
+    # Check 4: Consistency
+    # YOUR CODE HERE
 
-    completeness = dq_result["results"]["completeness"]
-    conditional = completeness.get("conditional_columns", [])
-    if conditional:
-        lines += ["", "Columns measured only on rows where a value is expected "
-                      "(based on project status): " + ", ".join(conditional) + "."]
+    return results
 
-    lines += ["", "## Completeness by column", "", "| Column | Non-null share |", "|---|---|"]
-    lines += [f"| {col} | {ratio:.1%} |" for col, ratio in completeness["details"].items()]
 
-    path = os.path.join(output_dir, f"dq_report_{name}.md")
-    with open(path, "w") as f:
-        f.write("\n".join(lines) + "\n")
-    logger.info("Wrote %s", path)
 # ==============================================================================
 # PIPELINE ENTRY POINT
 # ==============================================================================
@@ -607,17 +288,13 @@ def run_pipeline():
     enriched_txn      = enrich_transactions(raw_transactions, clean_projects, clean_emp)
 
     # Step 4: Data quality checks
-    reference_tables  = {"employees": clean_emp, "projects": clean_projects}
-    dq_projects       = run_data_quality_checks(clean_projects, "projects", reference_tables)
-    dq_employees      = run_data_quality_checks(clean_emp, "employees", reference_tables)
-    dq_transactions   = run_data_quality_checks(enriched_txn, "transactions", reference_tables)
+    dq_projects       = run_data_quality_checks(clean_projects, "projects")
+    dq_employees      = run_data_quality_checks(clean_emp, "employees")
+    dq_transactions   = run_data_quality_checks(enriched_txn, "transactions")
 
     logger.info("DQ Results — Projects:     %s", dq_projects)
     logger.info("DQ Results — Employees:    %s", dq_employees)
     logger.info("DQ Results — Transactions: %s", dq_transactions)
-
-    for dq_result in (dq_projects, dq_employees, dq_transactions):
-      write_dq_report(dq_result, OUTPUT_DIR)
 
     # Step 5: Write outputs
     write_outputs(clean_projects, clean_emp, enriched_txn)

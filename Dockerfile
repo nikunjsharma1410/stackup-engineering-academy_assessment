@@ -12,7 +12,7 @@ WORKDIR /app
 COPY --from=builder /install /usr/local
 
 # Only the code and input data the ETL needs
-COPY starter_files/etl_starter.py starter_files/etl_starter.py
+COPY solutions/submissions/nikunj/04_infrastructure/etl_starter.py etl_starter.py
 COPY datasets/ datasets/
 
 # Where the pipeline reads and writes (can be overridden when the container runs)
@@ -21,4 +21,4 @@ ENV DATA_DIR=/app/datasets \
     PYTHONUNBUFFERED=1
 
 # Run the ETL automatically when the container starts
-ENTRYPOINT ["python", "starter_files/etl_starter.py"]
+ENTRYPOINT ["python", "etl_starter.py"]
