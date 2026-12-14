@@ -2,11 +2,11 @@
 
 **Candidate:** Nikunj Sharma
 **Repository:** https://github.com/nikunjsharma1410/stackup-engineering-academy_assessment
-**Date:** 13 December 2026
+**Date:** 14 December 2026
 
 ## 1. Status
 
-12 of 13 tasks are complete. Task 3.3 (Airflow) is not complete at the time of writing.
+All 13 tasks are complete.
 
 Code paths below are relative to `solutions/submissions/nikunj/`.
 
@@ -21,7 +21,7 @@ Code paths below are relative to `solutions/submissions/nikunj/`.
 | 2.4 Dashboard | Done | Power BI Service | `outputs/results/nikunj/02_sql_and_viz/` (PDF and .pbix) |
 | 3.1 Spark | Done | `03_big_data/spark_starter.py` | `outputs/spark/` (5 Parquet tables) |
 | 3.2 Kafka | Done | `03_big_data/kafka_starter.py` | `outputs/kafka/summary.json` |
-| 3.3 Airflow | Not complete | none | none |
+| 3.3 Airflow | Done | `03_big_data/airflow_dags/presight_etl_pipeline.py` and `docker-compose.override.yml` (repo root) | `outputs/pipeline_report_*.txt`; gate test evidence in `outputs/results/nikunj/03_big_data/airflow/` |
 | 4.1 Docker | Done | `Dockerfile`, `.dockerignore`, `requirements-etl.txt` (repo root) | container writes to the mounted `outputs/` |
 | 4.2 Governance document | Done | none | `outputs/data_governance_document.md` |
 | 4.3 DQ framework | Done | `04_infrastructure/etl_starter.py` | `outputs/dq_report_*.md` |
@@ -43,6 +43,10 @@ If pip reports a dependency conflict between Airflow and SQLAlchemy, add `--use-
     python solutions/submissions/nikunj/03_big_data/kafka_starter.py --mode consumer
     docker build -t presight-etl .
     docker run --rm -v "$(pwd)/outputs:/app/outputs" presight-etl
+    docker exec presight-airflow-scheduler airflow dags unpause presight_etl_pipeline
+    docker exec presight-airflow-scheduler airflow dags trigger presight_etl_pipeline
+
+Airflow page: http://localhost:8081 (login admin / admin). `docker-compose.override.yml` points Airflow at the DAG folder in `solutions/`, so `starter_files/` is never touched.
 
 - The first script writes the cleaned CSVs that `run_sql.py` and the dashboard read, so it must run first.
 - Run the Kafka producer once only. A second run adds the same 8,333 messages again, and the consumer's offsets would need resetting.
@@ -65,6 +69,7 @@ If pip reports a dependency conflict between Airflow and SQLAlchemy, add `--use-
 ### Pillar 3
 - **3.1:** The Spark session is pinned to UTC, so dates and hours do not depend on the machine's timezone. The instructions ask for 5 tables and the starter file lists 4, so the instructions were followed. `escalation_log` matches each raised escalation to the first resolution on the same project before that project's next raise, which avoids the duplicates of a plain join on `project_id`. 867 of 1,969 escalations match. 1,933 resolved events exist, so about 1,066 match no raise under this rule, and the data appears to have been generated with resolutions independent of raises. Total run time was 27.77s, of which about 6s is Spark start-up, giving about 3,600 events per second. Fixed overhead dominates at this data size, so the figure is not a scale benchmark. Per-table timings are taken at the write step, because Spark evaluates lazily.
 - **3.2:** 8,333 events produced and 8,333 consumed. 14 critical escalations were forwarded, matching the count in the source file. The consumer read at about 23,300 messages per second because it was reading stored messages, not a live stream. The consumer was run twice: the first run lacked some summary fields, so the offsets and the escalations topic were reset, and `summary.json` comes from the second run.
+- **3.3:** The DAG runs seven steps in the order the task describes (three extracts in parallel, the quality gate, transform, load, report) at 06:00 Asia/Dubai every day, with `catchup=False`, one active run and two retries five minutes apart. The README's steps could not be followed as written: Airflow's DAG folder is `starter_files/`, so deleting and writing files there would change the read-only folder. A `docker-compose.override.yml` points Airflow at `03_big_data/airflow_dags/` instead and shares `04_infrastructure/` as `/opt/airflow/etl`, which is where the DAG imports the ETL from. The container runs Python 3.8 and pandas 2.0.3 and produced the same cleaned files as the local pipeline. Steps pass row counts and the quality results through XCom and reload their own data; the cleaned tables pass from transform to load as temporary files. The quality gate fails the run when a primary or foreign key column is under 80% complete, when primary keys are duplicated, or when a foreign key has no match. It does not retry, because bad data does not fix itself. Other failures, such as the invalid hire dates, are listed in the report and handled by the cleaning step. Tested: a normal run succeeded with 500, 1,000 and 50,000 rows and wrote the report. A run with the threshold raised to 101% (`--conf '{"min_key_completeness": 1.01}'`) failed at the gate, the four later steps were marked `upstream_failed`, no report was written, and the alert line appeared in the log. The evidence is in `outputs/results/nikunj/03_big_data/airflow/`.
 
 ### Pillar 4
 - **4.1:** Multi-stage build on `python:3.11-slim`, with the folders set by `DATA_DIR` and `OUTPUT_DIR`. It installs from `requirements-etl.txt`, a trimmed file pinned to pandas 2.3.3 and numpy 2.0.2, instead of the full `requirements.txt`, which also pulls in Airflow and other tools the ETL does not import. The container produces the same cleaned CSVs as the local run. The run takes about 1.0s, and the image is 431 MB on disk (88.7 MB of content). The optional `docker-compose.override.yml` was not done.
@@ -72,7 +77,7 @@ If pip reports a dependency conflict between Airflow and SQLAlchemy, add `--use-
 - **4.3:** Six configurable checks, with rules in `DQ_CONFIG`. On the cleaned data all 18 checks pass. On the raw employees file the framework fails on exactly the known problems (5 negative experience values, 8 invalid dates, 3 salary-by-level outliers). Project `start_date`, `end_date` and `duration_days` are required only where the status implies a date, because blanks follow the status: every blank start date is Not Started or On Hold, and no Completed project lacks an end date. Salary history has no entry in `DQ_CONFIG`.
 
 ## 4. Known gaps
-- Task 3.3 (Airflow) is not complete.
+- Airflow: failure alerts are written to the log only (email is not configured). The DAG is left paused. The log link inside the alert uses Airflow's default port 8080, which on this setup is Kafka UI, so use port 8081 instead.
 - Bonus items not done: the three extra DQ checks (distribution, freshness, outlier) and the Docker Compose override.
 - The pipeline's DQ checks run on cleaned data, so they act as a safety net for new data and do not re-detect problems already fixed.
 - Sections 1, 3 and 5 of the governance document contain assumptions, and the retention periods need Legal's confirmation.

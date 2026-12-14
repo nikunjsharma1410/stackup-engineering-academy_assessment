@@ -1,0 +1,11 @@
+# Points Airflow at our own DAG folder, so the read-only starter_files/ folder is never touched.
+# Docker Compose merges this file into docker-compose.yml automatically.
+services:
+  airflow-webserver:
+    volumes:
+      - ./solutions/submissions/nikunj/03_big_data/airflow_dags:/opt/airflow/dags
+      - ./solutions/submissions/nikunj/04_infrastructure:/opt/airflow/etl:ro
+  airflow-scheduler:
+    volumes:
+      - ./solutions/submissions/nikunj/03_big_data/airflow_dags:/opt/airflow/dags
+      - ./solutions/submissions/nikunj/04_infrastructure:/opt/airflow/etl:ro
