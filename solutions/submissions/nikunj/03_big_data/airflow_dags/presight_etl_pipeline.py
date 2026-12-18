@@ -50,7 +50,7 @@ def notify_failure(context):
     ti = context["task_instance"]
     logger.error(
         "ALERT: task %s in DAG %s failed (run %s, attempt %s). Log: %s",
-        ti.task_id, ti.dag_id, context["run_id"], ti.try_number, ti.log_url,
+        ti.task_id, ti.dag_id, context["run_id"], ti.try_number - 1, ti.log_url,
     )
 
 

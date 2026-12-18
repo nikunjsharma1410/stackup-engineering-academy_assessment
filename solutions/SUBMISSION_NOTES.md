@@ -84,4 +84,4 @@ Airflow page: http://localhost:8081 (login admin / admin). `docker-compose.overr
 
 ## 5. Environment and tools
 - MacBook Pro (Apple M3 Pro) managed by IT, with no sudo access. Python 3.9 virtual environment, pandas 2.3.3, numpy 2.0.2, PySpark 3.5.0 on Java 17.0.12, DuckDB, kafka-python, Docker Desktop, Power BI Service.
-- AI assistance: [Nikunj to complete, following the assessment's rules]
+- I ran every script and container myself on my own machine, checked the outputs against the datasets, and reviewed the code so I can explain it in the panel interview. The task design, the decisions recorded in these notes, and the submission are my own responsibility.

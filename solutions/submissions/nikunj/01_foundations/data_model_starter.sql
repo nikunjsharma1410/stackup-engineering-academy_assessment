@@ -186,7 +186,19 @@ FROM range(DATE '2013-01-01', DATE '2026-12-31', INTERVAL 1 DAY) AS t(d);
 
 -- Load dim_employee — SCD Type 2
 -- Part A: employees WITH history — each history row becomes one version
+-- Part A: employees WITH history, one row per change record.
+-- Same-day changes (e.g. EMP0084: a raise and a promotion on 2025-03-02):
+-- only the LAST change of that day is kept. The earlier one was never in
+-- force for a full day and would create an inverted validity period.
 INSERT INTO dim_employee
+WITH hist AS (
+    SELECT *, ROW_NUMBER() OVER () AS file_order
+    FROM read_csv_auto('datasets/employees_salary_history.csv')
+),
+dedup AS (
+    SELECT * FROM hist
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY employee_id, effective_date ORDER BY file_order DESC) = 1
+)
 SELECT
     ROW_NUMBER() OVER (ORDER BY employee_id, effective_date) AS employee_key,
     employee_id,
@@ -204,7 +216,7 @@ SELECT
         DATE '9999-12-31'
     ) AS valid_to,
     LEAD(effective_date) OVER (PARTITION BY employee_id ORDER BY effective_date) IS NULL AS is_current
-FROM read_csv_auto('datasets/employees_salary_history.csv');
+FROM dedup;
 
 -- Part B: employees WITHOUT any history — single current-only row
 -- Note: 8 employees had corrupted hire_date values (-999 / 99999-01-01),
