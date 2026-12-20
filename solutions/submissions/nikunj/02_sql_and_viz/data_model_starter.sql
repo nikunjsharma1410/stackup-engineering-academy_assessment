@@ -534,39 +534,261 @@ AND   t.amount > (
 ORDER BY e.department, t.amount DESC;
 
 -- ---------------------------------------------------------------------------
--- 4a) EXPLAIN output and bottleneck analysis (paste as comment):
+-- 4a) EXPLAIN ANALYZE output and bottleneck analysis
 -- ---------------------------------------------------------------------------
--- EXPLAIN ANALYZE results (DuckDB, run against cleaned CSVs):
--- Total execution time: 0.473s
+-- How it was measured: the three cleaned CSVs were loaded into in-memory DuckDB
+-- tables (employees, projects, transactions), so the timings measure the query
+-- and not the CSV parsing. Every timing is the median of repeated runs. Both
+-- versions return the same result (923 rows, amount total 196,032,130).
 --
--- Bottleneck identified: the query plan shows a NESTED_LOOP_JOIN specifically
--- for the "amount > SUBQUERY" comparison. This is the slowest join type DuckDB
--- offers -- it cannot use a fast HASH_JOIN here because the comparison is against
--- a dynamically computed scalar (AVG(amount)), not a simple equality match.
--- By contrast, the employee/project/transaction joins (equality-based) all
--- correctly use HASH_JOIN, which is fast. The correlated subquery pattern
--- (SELECT AVG(amount) FROM transactions WHERE payment_status = 'Pending')
--- is the specific bottleneck -- it also has to be evaluated as a standalone
--- scan+aggregate before the nested loop can run at all.
+-- Original query: median 3.0 ms. EXPLAIN ANALYZE reports a total of 0.0031s.
+-- EXPLAIN ANALYZE output of the original query:
+--   ┌─────────────────────────────────────┐
+--   │┌───────────────────────────────────┐│
+--   ││    Query Profiling Information    ││
+--   │└───────────────────────────────────┘│
+--   └─────────────────────────────────────┘
+--   EXPLAIN ANALYZE SELECT e.full_name, e.department, e.role, p.project_name, p.status, p.budget, p.actual_cost,        t.amount, t.category, t.payment_status, t.transaction_date FROM employees e, projects p, transactions t WHERE e.employee_id = p.project_manager_id AND p.project_id = t.project_id   AND p.status NOT IN ('Completed', 'On Hold') AND t.payment_status = 'Pending'   AND t.amount > (SELECT AVG(amount) FROM transactions WHERE payment_status = 'Pending') ORDER BY e.department, t.amount DESC
+--   ┌────────────────────────────────────────────────┐
+--   │┌──────────────────────────────────────────────┐│
+--   ││              Total Time: 0.0031s             ││
+--   │└──────────────────────────────────────────────┘│
+--   └────────────────────────────────────────────────┘
+--   ┌───────────────────────────┐
+--   │           QUERY           │
+--   └─────────────┬─────────────┘
+--   ┌─────────────┴─────────────┐
+--   │      EXPLAIN_ANALYZE      │
+--   │    ────────────────────   │
+--   │           0 rows          │
+--   │          (0.00s)          │
+--   └─────────────┬─────────────┘
+--   ┌─────────────┴─────────────┐
+--   │         PROJECTION        │
+--   │    ────────────────────   │
+--   │             #0            │
+--   │__internal_decompress_strin│
+--   │           g(#1)           │
+--   │             #2            │
+--   │             #3            │
+--   │__internal_decompress_strin│
+--   │           g(#4)           │
+--   │             #5            │
+--   │             #6            │
+--   │             #7            │
+--   │             #8            │
+--   │__internal_decompress_strin│
+--   │           g(#9)           │
+--   │            #10            │
+--   │                           │
+--   │          923 rows         │
+--   │          (0.00s)          │
+--   └─────────────┬─────────────┘
+--   ┌─────────────┴─────────────┐
+--   │          ORDER_BY         │
+--   │    ────────────────────   │
+--   │      e.department ASC     │
+--   │       t.amount DESC       │
+--   │                           │
+--   │          923 rows         │
+--   │          (0.00s)          │
+--   └─────────────┬─────────────┘
+--   ┌─────────────┴─────────────┐
+--   │         PROJECTION        │
+--   │    ────────────────────   │
+--   │             #0            │
+--   │__internal_compress_string_│
+--   │        uhugeint(#1)       │
+--   │             #2            │
+--   │             #3            │
+--   │__internal_compress_string_│
+--   │        uhugeint(#4)       │
+--   │             #5            │
+--   │             #6            │
+--   │             #7            │
+--   │             #8            │
+--   │__internal_compress_string_│
+--   │        uhugeint(#9)       │
+--   │            #10            │
+--   │                           │
+--   │          923 rows         │
+--   │          (0.00s)          │
+--   └─────────────┬─────────────┘
+--   ┌─────────────┴─────────────┐
+--   │         PROJECTION        │
+--   │    ────────────────────   │
+--   │         full_name         │
+--   │         department        │
+--   │            role           │
+--   │        project_name       │
+--   │           status          │
+--   │           budget          │
+--   │        actual_cost        │
+--   │           amount          │
+--   │          category         │
+--   │       payment_status      │
+--   │      transaction_date     │
+--   │                           │
+--   │          923 rows         │
+--   │          (0.00s)          │
+--   └─────────────┬─────────────┘
+--   ┌─────────────┴─────────────┐
+--   │         HASH_JOIN         │
+--   │    ────────────────────   │
+--   │      Join Type: INNER     │
+--   │                           │
+--   │        Conditions:        │
+--   │       employee_id =       ├──────────────┐
+--   │     project_manager_id    │              │
+--   │                           │              │
+--   │          923 rows         │              │
+--   │          (0.00s)          │              │
+--   └─────────────┬─────────────┘              │
+--   ┌─────────────┴─────────────┐┌─────────────┴─────────────┐
+--   │         TABLE_SCAN        ││         HASH_JOIN         │
+--   │    ────────────────────   ││    ────────────────────   │
+--   │      Table: employees     ││      Join Type: INNER     │
+--   │   Type: Sequential Scan   ││                           │
+--   │                           ││        Conditions:        │
+--   │        Projections:       ││  project_id = project_id  │
+--   │        employee_id        ││                           ├──────────────┐
+--   │         full_name         ││                           │              │
+--   │         department        ││                           │              │
+--   │            role           ││                           │              │
+--   │                           ││                           │              │
+--   │          990 rows         ││          923 rows         │              │
+--   │          (0.00s)          ││          (0.00s)          │              │
+--   └───────────────────────────┘└─────────────┬─────────────┘              │
+--                                ┌─────────────┴─────────────┐┌─────────────┴─────────────┐
+--                                │         TABLE_SCAN        ││      NESTED_LOOP_JOIN     │
+--                                │    ────────────────────   ││    ────────────────────   │
+--                                │      Table: projects      ││      Join Type: INNER     │
+--                                │   Type: Sequential Scan   ││                           │
+--                                │                           ││        Conditions:        │
+--                                │        Projections:       ││     amount > SUBQUERY     │
+--                                │     project_manager_id    ││                           │
+--                                │         project_id        ││                           │
+--                                │           status          ││                           │
+--                                │        project_name       ││                           ├──────────────┐
+--                                │           budget          ││                           │              │
+--                                │        actual_cost        ││                           │              │
+--                                │                           ││                           │              │
+--                                │          Filters:         ││                           │              │
+--                                │ (status NOT IN ('Completed││                           │              │
+--                                │       ', 'On Hold'))      ││                           │              │
+--                                │                           ││                           │              │
+--                                │          239 rows         ││         2,127 rows        │              │
+--                                │          (0.00s)          ││          (0.00s)          │              │
+--                                └───────────────────────────┘└─────────────┬─────────────┘              │
+--                                                             ┌─────────────┴─────────────┐┌─────────────┴─────────────┐
+--                                                             │         TABLE_SCAN        ││         PROJECTION        │
+--                                                             │    ────────────────────   ││    ────────────────────   │
+--                                                             │    Table: transactions    ││ CASE  WHEN ((#1 > 1)) THEN│
+--                                                             │   Type: Sequential Scan   ││   ("error"('More than one │
+--                                                             │                           ││      row returned by a    │
+--                                                             │        Projections:       ││     subquery used as an   │
+--                                                             │         project_id        ││     expression - scalar   │
+--                                                             │       payment_status      ││     subqueries can only   │
+--                                                             │           amount          ││    return a single row.   │
+--                                                             │          category         ││          Use "SET         │
+--                                                             │      transaction_date     ││ scalar_subquery_error_on_m│
+--                                                             │                           ││   ultiple_rows=false" to  │
+--                                                             │          Filters:         ││     revert to previous    │
+--                                                             │  payment_status='Pending' ││   behavior of returning a │
+--                                                             │                           ││ random row.')) ELSE #0 END│
+--                                                             │                           ││                           │
+--                                                             │         2,127 rows        ││           1 row           │
+--                                                             │          (0.00s)          ││          (0.00s)          │
+--                                                             └───────────────────────────┘└─────────────┬─────────────┘
+--                                                                                          ┌─────────────┴─────────────┐
+--                                                                                          │    UNGROUPED_AGGREGATE    │
+--                                                                                          │    ────────────────────   │
+--                                                                                          │        Aggregates:        │
+--                                                                                          │        "first"(#0)        │
+--                                                                                          │        count_star()       │
+--                                                                                          │                           │
+--                                                                                          │           1 row           │
+--                                                                                          │          (0.00s)          │
+--                                                                                          └─────────────┬─────────────┘
+--                                                                                          ┌─────────────┴─────────────┐
+--                                                                                          │         PROJECTION        │
+--                                                                                          │    ────────────────────   │
+--                                                                                          │             #0            │
+--                                                                                          │                           │
+--                                                                                          │           1 row           │
+--                                                                                          │          (0.00s)          │
+--                                                                                          └─────────────┬─────────────┘
+--                                                                                          ┌─────────────┴─────────────┐
+--                                                                                          │    UNGROUPED_AGGREGATE    │
+--                                                                                          │    ────────────────────   │
+--                                                                                          │    Aggregates: avg(#0)    │
+--                                                                                          │                           │
+--                                                                                          │           1 row           │
+--                                                                                          │          (0.00s)          │
+--                                                                                          └─────────────┬─────────────┘
+--                                                                                          ┌─────────────┴─────────────┐
+--                                                                                          │         PROJECTION        │
+--                                                                                          │    ────────────────────   │
+--                                                                                          │           amount          │
+--                                                                                          │                           │
+--                                                                                          │         8,927 rows        │
+--                                                                                          │          (0.00s)          │
+--                                                                                          └─────────────┬─────────────┘
+--                                                                                          ┌─────────────┴─────────────┐
+--                                                                                          │         TABLE_SCAN        │
+--                                                                                          │    ────────────────────   │
+--                                                                                          │    Table: transactions    │
+--                                                                                          │   Type: Sequential Scan   │
+--                                                                                          │    Projections: amount    │
+--                                                                                          │                           │
+--                                                                                          │          Filters:         │
+--                                                                                          │  payment_status='Pending' │
+--                                                                                          │                           │
+--                                                                                          │         8,927 rows        │
+--                                                                                          │          (0.00s)          │
+--                                                                                          └───────────────────────────┘
 --
--- At scale (millions of rows), a NESTED_LOOP_JOIN degrades quadratically,
--- making this pattern the biggest risk in production.
+-- Reading the plan:
+-- * Which join is the bottleneck? None. The employees-projects and
+--   projects-transactions joins are equality joins and both use HASH_JOIN,
+--   the fast join type.
+-- * Highest cost operations: the scans of the 50,000-row transactions table
+--   (it is read twice: once for the AVG subquery and once for the main filter)
+--   and the final ORDER_BY. The whole query only takes a few milliseconds.
+-- * Full table scans where indexes should help: the TABLE_SCAN on transactions
+--   is a full scan with a pushed-down filter. In a row store such as PostgreSQL
+--   an index on (payment_status, amount) would replace it. In DuckDB the same
+--   index gave no benefit (measured in 4d).
+-- * Is the subquery re-executed per row? No. It is not correlated (it does not
+--   refer to the outer query), so the AVG is computed once as a single value.
+--   The cost is the second scan of transactions, not a repeat for every row.
+-- * The plan also shows a NESTED_LOOP_JOIN for "amount > average". It compares
+--   against a single row, so it is cheap and is not the bottleneck.
 
 
 -- ---------------------------------------------------------------------------
 -- 4b) REWRITTEN QUERY
 -- ---------------------------------------------------------------------------
--- Optimized version: calculate avg_pending_amount ONCE using a CTE,
--- then join against it as a single-row table instead of a per-row subquery.
--- Also switched from implicit comma-joins to explicit JOIN syntax for clarity
--- and to help the query planner choose HASH_JOIN wherever possible.
+-- Four optimisations are applied:
+--  1. Implicit comma joins replaced by explicit JOIN ... ON.
+--  2. The AVG subquery replaced by a window function: AVG(amount) OVER () is
+--     computed in the same pass over the Pending rows, so transactions is read
+--     once and not twice.
+--  3. Predicates are pushed down: Pending rows are filtered inside the pending
+--     CTE and inactive projects are removed inside active_projects, before joining.
+--  4. No SELECT *: every CTE picks only the columns that are needed.
 
-WITH avg_pending AS (
-    SELECT AVG(amount) AS avg_amount
-    FROM read_csv_auto('outputs/transactions_clean.csv')
-    WHERE payment_status = 'Pending'
+WITH pending AS (
+    SELECT t.project_id, t.amount, t.category, t.payment_status, t.transaction_date,
+           AVG(t.amount) OVER () AS avg_amount
+    FROM transactions t
+    WHERE t.payment_status = 'Pending'
+),
+active_projects AS (
+    SELECT project_id, project_name, status, budget, actual_cost, project_manager_id
+    FROM projects
+    WHERE status NOT IN ('Completed', 'On Hold')
 )
-
 SELECT
     e.full_name,
     e.department,
@@ -579,48 +801,267 @@ SELECT
     t.category,
     t.payment_status,
     t.transaction_date
-FROM read_csv_auto('outputs/transactions_clean.csv') t
-JOIN read_csv_auto('outputs/projects_clean.csv') p
+FROM pending t
+JOIN active_projects p
     ON p.project_id = t.project_id
-JOIN read_csv_auto('outputs/employees_clean.csv') e
+JOIN employees e
     ON e.employee_id = p.project_manager_id
-CROSS JOIN avg_pending
-WHERE p.status NOT IN ('Completed', 'On Hold')
-  AND t.payment_status = 'Pending'
-  AND t.amount > avg_pending.avg_amount
+WHERE t.amount > t.avg_amount
 ORDER BY e.department, t.amount DESC;
 
 
 -- ---------------------------------------------------------------------------
--- 4c) Explanation of changes and indexing strategy
+-- 4c) Indexes for production (PostgreSQL)
 -- ---------------------------------------------------------------------------
--- CHANGES MADE:
--- 1. Replaced the correlated subquery (SELECT AVG(amount)...) with a CTE
---    (WITH avg_pending AS ...), ensuring the average is computed exactly
---    once rather than repeatedly.
--- 2. Switched from implicit comma-joins to explicit JOIN syntax for clarity
---    and to help the query planner.
+-- These indexes are a recommendation for a row-store database. They were NOT
+-- tested in PostgreSQL here. In DuckDB, which is columnar, they gave no benefit
+-- (see 4d).
 --
--- RESULT: 0.473s -> 0.355s (~25% improvement).
+-- CREATE INDEX idx_transactions_status_amount ON transactions (payment_status, amount);
+--  * Accelerates: the filter payment_status = 'Pending', the AVG over pending
+--    rows (can be answered from the index alone) and the range test amount > avg.
+--  * Column order: the equality column (payment_status) first, the range column
+--    (amount) second. This lets the index serve both conditions.
+--  * Trade-off: every INSERT or UPDATE on transactions also updates the index.
+--    Transactions are mostly appended, so the extra write cost is small
+--    compared with the read benefit for a dashboard run hundreds of times a day.
 --
--- HONEST LIMITATION: the query plan still shows a NESTED_LOOP_JOIN for the
--- final "amount > avg_amount" comparison, even after optimization. This is
--- because a NESTED_LOOP_JOIN is required whenever the join/filter condition
--- is an INEQUALITY (>), not an equality match -- DuckDB (and most query
--- engines) can only use fast HASH_JOINs for equality conditions. Our CTE
--- eliminated the redundant recomputation of the average, but could not
--- eliminate the nested loop itself, since that is a structural requirement
--- of inequality comparisons, not an inefficiency in the query's writing.
+-- CREATE INDEX idx_transactions_project_id ON transactions (project_id);
+--  * Accelerates: the join from transactions to projects, and any per-project
+--    drill-down on the finance dashboard.
+--  * Single column: project_id is the only join key.
+--  * Trade-off: one more index to maintain on the largest and fastest-growing table.
 --
--- INDEXES I would add in a production database (PostgreSQL):
--- 1. CREATE INDEX idx_transactions_payment_status ON transactions(payment_status);
---    -- speeds up the WHERE payment_status = 'Pending' filter and the CTE's
---       filtered aggregate, both of which scan on this column.
--- 2. CREATE INDEX idx_transactions_project_id ON transactions(project_id);
---    -- speeds up the join between transactions and projects.
--- 3. CREATE INDEX idx_projects_manager_id ON projects(project_manager_id);
---    -- speeds up the join between projects and employees.
--- Note: DuckDB is a columnar, in-memory analytical engine and does not use
--- traditional B-tree indexes the way PostgreSQL does -- these index
--- recommendations apply specifically to a production RDBMS like PostgreSQL,
--- not to this DuckDB testing environment.
+-- No index is proposed for projects (500 rows) or employees (1,000 rows): the
+-- planner scans tables that small faster than it reads an index, and
+-- employees.employee_id already has the primary-key index.
+
+
+-- ---------------------------------------------------------------------------
+-- 4d) Benchmark of the rewritten query
+-- ---------------------------------------------------------------------------
+-- EXPLAIN ANALYZE output of the rewritten query (total 0.0022s):
+--   ┌─────────────────────────────────────┐
+--   │┌───────────────────────────────────┐│
+--   ││    Query Profiling Information    ││
+--   │└───────────────────────────────────┘│
+--   └─────────────────────────────────────┘
+--   EXPLAIN ANALYZE WITH pending AS (     SELECT t.project_id, t.amount, t.category, t.payment_status, t.transaction_date,            AVG(t.amount) OVER () AS avg_amount     FROM transactions t     WHERE t.payment_status = 'Pending' ), active_projects AS (     SELECT project_id, project_name, status, budget, actual_cost, project_manager_id     FROM projects WHERE status NOT IN ('Completed', 'On Hold') ) SELECT e.full_name, e.department, e.role, p.project_name, p.status, p.budget, p.actual_cost,        t.amount, t.category, t.payment_status, t.transaction_date FROM pending t JOIN active_projects p ON p.project_id = t.project_id JOIN employees e ON e.employee_id = p.project_manager_id WHERE t.amount > t.avg_amount ORDER BY e.department, t.amount DESC
+--   ┌────────────────────────────────────────────────┐
+--   │┌──────────────────────────────────────────────┐│
+--   ││              Total Time: 0.0022s             ││
+--   │└──────────────────────────────────────────────┘│
+--   └────────────────────────────────────────────────┘
+--   ┌───────────────────────────┐
+--   │           QUERY           │
+--   └─────────────┬─────────────┘
+--   ┌─────────────┴─────────────┐
+--   │      EXPLAIN_ANALYZE      │
+--   │    ────────────────────   │
+--   │           0 rows          │
+--   │          (0.00s)          │
+--   └─────────────┬─────────────┘
+--   ┌─────────────┴─────────────┐
+--   │         PROJECTION        │
+--   │    ────────────────────   │
+--   │             #0            │
+--   │__internal_decompress_strin│
+--   │           g(#1)           │
+--   │             #2            │
+--   │             #3            │
+--   │__internal_decompress_strin│
+--   │           g(#4)           │
+--   │             #5            │
+--   │             #6            │
+--   │             #7            │
+--   │             #8            │
+--   │__internal_decompress_strin│
+--   │           g(#9)           │
+--   │            #10            │
+--   │                           │
+--   │          923 rows         │
+--   │          (0.00s)          │
+--   └─────────────┬─────────────┘
+--   ┌─────────────┴─────────────┐
+--   │          ORDER_BY         │
+--   │    ────────────────────   │
+--   │      e.department ASC     │
+--   │       t.amount DESC       │
+--   │                           │
+--   │          923 rows         │
+--   │          (0.00s)          │
+--   └─────────────┬─────────────┘
+--   ┌─────────────┴─────────────┐
+--   │         PROJECTION        │
+--   │    ────────────────────   │
+--   │             #0            │
+--   │__internal_compress_string_│
+--   │        uhugeint(#1)       │
+--   │             #2            │
+--   │             #3            │
+--   │__internal_compress_string_│
+--   │        uhugeint(#4)       │
+--   │             #5            │
+--   │             #6            │
+--   │             #7            │
+--   │             #8            │
+--   │__internal_compress_string_│
+--   │        uhugeint(#9)       │
+--   │            #10            │
+--   │                           │
+--   │          923 rows         │
+--   │          (0.00s)          │
+--   └─────────────┬─────────────┘
+--   ┌─────────────┴─────────────┐
+--   │         PROJECTION        │
+--   │    ────────────────────   │
+--   │         full_name         │
+--   │         department        │
+--   │            role           │
+--   │        project_name       │
+--   │           status          │
+--   │           budget          │
+--   │        actual_cost        │
+--   │           amount          │
+--   │          category         │
+--   │       payment_status      │
+--   │      transaction_date     │
+--   │                           │
+--   │          923 rows         │
+--   │          (0.00s)          │
+--   └─────────────┬─────────────┘
+--   ┌─────────────┴─────────────┐
+--   │         HASH_JOIN         │
+--   │    ────────────────────   │
+--   │      Join Type: INNER     │
+--   │                           │
+--   │        Conditions:        ├──────────────┐
+--   │  project_id = project_id  │              │
+--   │                           │              │
+--   │          923 rows         │              │
+--   │          (0.00s)          │              │
+--   └─────────────┬─────────────┘              │
+--   ┌─────────────┴─────────────┐┌─────────────┴─────────────┐
+--   │         PROJECTION        ││         HASH_JOIN         │
+--   │    ────────────────────   ││    ────────────────────   │
+--   │         project_id        ││      Join Type: INNER     │
+--   │           amount          ││                           │
+--   │          category         ││        Conditions:        │
+--   │       payment_status      ││       employee_id =       ├──────────────┐
+--   │      transaction_date     ││     project_manager_id    │              │
+--   │                           ││                           │              │
+--   │         2,127 rows        ││          239 rows         │              │
+--   │          (0.00s)          ││          (0.00s)          │              │
+--   └─────────────┬─────────────┘└─────────────┬─────────────┘              │
+--   ┌─────────────┴─────────────┐┌─────────────┴─────────────┐┌─────────────┴─────────────┐
+--   │         PROJECTION        ││         TABLE_SCAN        ││         PROJECTION        │
+--   │    ────────────────────   ││    ────────────────────   ││    ────────────────────   │
+--   │             #0            ││      Table: employees     ││         project_id        │
+--   │             #1            ││   Type: Sequential Scan   ││        project_name       │
+--   │             #2            ││                           ││           status          │
+--   │             #3            ││        Projections:       ││           budget          │
+--   │             #4            ││        employee_id        ││        actual_cost        │
+--   │                           ││         full_name         ││     project_manager_id    │
+--   │                           ││         department        ││                           │
+--   │                           ││            role           ││                           │
+--   │                           ││                           ││                           │
+--   │         2,127 rows        ││          990 rows         ││          239 rows         │
+--   │          (0.00s)          ││          (0.00s)          ││          (0.00s)          │
+--   └─────────────┬─────────────┘└───────────────────────────┘└─────────────┬─────────────┘
+--   ┌─────────────┴─────────────┐                             ┌─────────────┴─────────────┐
+--   │           FILTER          │                             │         TABLE_SCAN        │
+--   │    ────────────────────   │                             │    ────────────────────   │
+--   │   (amount > avg_amount)   │                             │      Table: projects      │
+--   │                           │                             │   Type: Sequential Scan   │
+--   │                           │                             │                           │
+--   │                           │                             │        Projections:       │
+--   │                           │                             │           status          │
+--   │                           │                             │         project_id        │
+--   │                           │                             │        project_name       │
+--   │                           │                             │           budget          │
+--   │                           │                             │        actual_cost        │
+--   │                           │                             │     project_manager_id    │
+--   │                           │                             │                           │
+--   │                           │                             │          Filters:         │
+--   │                           │                             │ (status NOT IN ('Completed│
+--   │                           │                             │       ', 'On Hold'))      │
+--   │                           │                             │                           │
+--   │         2,127 rows        │                             │          239 rows         │
+--   │          (0.00s)          │                             │          (0.00s)          │
+--   └─────────────┬─────────────┘                             └───────────────────────────┘
+--   ┌─────────────┴─────────────┐
+--   │         PROJECTION        │
+--   │    ────────────────────   │
+--   │             #0            │
+--   │             #1            │
+--   │             #2            │
+--   │             #3            │
+--   │             #4            │
+--   │             #5            │
+--   │                           │
+--   │         8,927 rows        │
+--   │          (0.00s)          │
+--   └─────────────┬─────────────┘
+--   ┌─────────────┴─────────────┐
+--   │           WINDOW          │
+--   │    ────────────────────   │
+--   │        Projections:       │
+--   │    avg(amount) OVER ()    │
+--   │                           │
+--   │         8,927 rows        │
+--   │          (0.00s)          │
+--   └─────────────┬─────────────┘
+--   ┌─────────────┴─────────────┐
+--   │         TABLE_SCAN        │
+--   │    ────────────────────   │
+--   │    Table: transactions    │
+--   │   Type: Sequential Scan   │
+--   │                           │
+--   │        Projections:       │
+--   │       payment_status      │
+--   │         project_id        │
+--   │           amount          │
+--   │          category         │
+--   │      transaction_date     │
+--   │                           │
+--   │          Filters:         │
+--   │  payment_status='Pending' │
+--   │                           │
+--   │         8,927 rows        │
+--   │          (0.00s)          │
+--   └───────────────────────────┘
+--
+-- Median timings, original query vs rewrite (in-memory DuckDB tables):
+--
+--   Assessment data (50,000 transactions)         time      speedup
+--   original                                      3.0 ms    1.00x
+--   rewrite (window function)                     2.2 ms    1.35x
+--   original, table sorted by payment_status      1.8 ms    1.69x
+--   rewrite on the sorted table                   1.5 ms    2.06x
+--
+--   Scaled test (2,500,000 transactions)          time      speedup
+--   original                                      29.8 ms   1.00x
+--   rewrite (window function)                     60.8 ms   0.49x (slower)
+--   original, table sorted by payment_status      23.1 ms   1.29x
+--   rewrite on the sorted table                   30.9 ms   0.96x
+--
+-- Speedup on the assessment data: 2.06x faster (3.0 ms -> 1.5 ms).
+--
+-- Indexes in DuckDB: with the three indexes created, the rewrite ran at 0.97x
+-- (50,000 rows) and 0.96x (2,500,000 rows), so no gain. The plan keeps a
+-- TABLE_SCAN and does not switch to an index scan, because DuckDB is columnar and
+-- skips data with per-block min/max statistics. Sorting the table by
+-- payment_status plays the role of the index here (1.69x and 1.29x).
+--
+-- Conclusions and honest limits:
+--  * The 10x speedup mentioned in the task brief is not reachable on this data. DuckDB's
+--    optimiser already turns the comma joins into hash joins and evaluates the
+--    AVG only once, so the original query runs in about 3 ms.
+--  * The window function wins on small data (one scan instead of two) but loses
+--    at 2.5 million rows, because AVG() OVER () must hold all pending rows. At
+--    scale, keep the scalar-subquery form and rely on sorted storage (1.29x).
+--  * An earlier benchmark in this file (0.473 s -> 0.355 s) re-read the CSV files
+--    on every run, so it mostly measured file parsing. It was replaced by these
+--    in-memory timings.
+--  * Full plans are saved in outputs/results/nikunj/02_sql_and_viz/
+--    (explain_original.txt, explain_optimised.txt and the *_x50 versions for the scaled test).

@@ -1,0 +1,191 @@
+┌─────────────────────────────────────┐
+│┌───────────────────────────────────┐│
+││    Query Profiling Information    ││
+│└───────────────────────────────────┘│
+└─────────────────────────────────────┘
+EXPLAIN ANALYZE WITH pending AS (     SELECT t.project_id, t.amount, t.category, t.payment_status, t.transaction_date,            AVG(t.amount) OVER () AS avg_amount     FROM transactions_sorted t     WHERE t.payment_status = 'Pending' ), active_projects AS (     SELECT project_id, project_name, status, budget, actual_cost, project_manager_id     FROM projects WHERE status NOT IN ('Completed', 'On Hold') ) SELECT e.full_name, e.department, e.role, p.project_name, p.status, p.budget, p.actual_cost,        t.amount, t.category, t.payment_status, t.transaction_date FROM pending t JOIN active_projects p ON p.project_id = t.project_id JOIN employees e ON e.employee_id = p.project_manager_id WHERE t.amount > t.avg_amount ORDER BY e.department, t.amount DESC
+┌────────────────────────────────────────────────┐
+│┌──────────────────────────────────────────────┐│
+││              Total Time: 0.0160s             ││
+│└──────────────────────────────────────────────┘│
+└────────────────────────────────────────────────┘
+┌───────────────────────────┐
+│           QUERY           │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│      EXPLAIN_ANALYZE      │
+│    ────────────────────   │
+│           0 rows          │
+│          (0.00s)          │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│         PROJECTION        │
+│    ────────────────────   │
+│             #0            │
+│__internal_decompress_strin│
+│           g(#1)           │
+│             #2            │
+│             #3            │
+│__internal_decompress_strin│
+│           g(#4)           │
+│             #5            │
+│             #6            │
+│             #7            │
+│             #8            │
+│__internal_decompress_strin│
+│           g(#9)           │
+│            #10            │
+│                           │
+│        46,150 rows        │
+│          (0.00s)          │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│          ORDER_BY         │
+│    ────────────────────   │
+│      e.department ASC     │
+│       t.amount DESC       │
+│                           │
+│        46,150 rows        │
+│          (0.01s)          │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│         PROJECTION        │
+│    ────────────────────   │
+│             #0            │
+│__internal_compress_string_│
+│        uhugeint(#1)       │
+│             #2            │
+│             #3            │
+│__internal_compress_string_│
+│        uhugeint(#4)       │
+│             #5            │
+│             #6            │
+│             #7            │
+│             #8            │
+│__internal_compress_string_│
+│        uhugeint(#9)       │
+│            #10            │
+│                           │
+│        46,150 rows        │
+│          (0.00s)          │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│         PROJECTION        │
+│    ────────────────────   │
+│         full_name         │
+│         department        │
+│            role           │
+│        project_name       │
+│           status          │
+│           budget          │
+│        actual_cost        │
+│           amount          │
+│          category         │
+│       payment_status      │
+│      transaction_date     │
+│                           │
+│        46,150 rows        │
+│          (0.00s)          │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│         HASH_JOIN         │
+│    ────────────────────   │
+│      Join Type: INNER     │
+│                           │
+│        Conditions:        ├──────────────┐
+│  project_id = project_id  │              │
+│                           │              │
+│        46,150 rows        │              │
+│          (0.00s)          │              │
+└─────────────┬─────────────┘              │
+┌─────────────┴─────────────┐┌─────────────┴─────────────┐
+│         PROJECTION        ││         HASH_JOIN         │
+│    ────────────────────   ││    ────────────────────   │
+│         project_id        ││      Join Type: INNER     │
+│           amount          ││                           │
+│          category         ││        Conditions:        │
+│       payment_status      ││       employee_id =       ├──────────────┐
+│      transaction_date     ││     project_manager_id    │              │
+│                           ││                           │              │
+│        106,350 rows       ││          239 rows         │              │
+│          (0.00s)          ││          (0.00s)          │              │
+└─────────────┬─────────────┘└─────────────┬─────────────┘              │
+┌─────────────┴─────────────┐┌─────────────┴─────────────┐┌─────────────┴─────────────┐
+│         PROJECTION        ││         TABLE_SCAN        ││         PROJECTION        │
+│    ────────────────────   ││    ────────────────────   ││    ────────────────────   │
+│             #0            ││      Table: employees     ││         project_id        │
+│             #1            ││   Type: Sequential Scan   ││        project_name       │
+│             #2            ││                           ││           status          │
+│             #3            ││        Projections:       ││           budget          │
+│             #4            ││        employee_id        ││        actual_cost        │
+│                           ││         full_name         ││     project_manager_id    │
+│                           ││         department        ││                           │
+│                           ││            role           ││                           │
+│                           ││                           ││                           │
+│        106,350 rows       ││          990 rows         ││          239 rows         │
+│          (0.00s)          ││          (0.00s)          ││          (0.00s)          │
+└─────────────┬─────────────┘└───────────────────────────┘└─────────────┬─────────────┘
+┌─────────────┴─────────────┐                             ┌─────────────┴─────────────┐
+│           FILTER          │                             │         TABLE_SCAN        │
+│    ────────────────────   │                             │    ────────────────────   │
+│   (amount > avg_amount)   │                             │      Table: projects      │
+│                           │                             │   Type: Sequential Scan   │
+│                           │                             │                           │
+│                           │                             │        Projections:       │
+│                           │                             │           status          │
+│                           │                             │         project_id        │
+│                           │                             │        project_name       │
+│                           │                             │           budget          │
+│                           │                             │        actual_cost        │
+│                           │                             │     project_manager_id    │
+│                           │                             │                           │
+│                           │                             │          Filters:         │
+│                           │                             │ (status NOT IN ('Completed│
+│                           │                             │       ', 'On Hold'))      │
+│                           │                             │                           │
+│        106,350 rows       │                             │          239 rows         │
+│          (0.00s)          │                             │          (0.00s)          │
+└─────────────┬─────────────┘                             └───────────────────────────┘
+┌─────────────┴─────────────┐
+│         PROJECTION        │
+│    ────────────────────   │
+│             #0            │
+│             #1            │
+│             #2            │
+│             #3            │
+│             #4            │
+│             #5            │
+│                           │
+│        446,350 rows       │
+│          (0.00s)          │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│           WINDOW          │
+│    ────────────────────   │
+│        Projections:       │
+│    avg(amount) OVER ()    │
+│                           │
+│        446,350 rows       │
+│          (0.01s)          │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│         TABLE_SCAN        │
+│    ────────────────────   │
+│           Table:          │
+│    transactions_sorted    │
+│                           │
+│   Type: Sequential Scan   │
+│                           │
+│        Projections:       │
+│       payment_status      │
+│         project_id        │
+│           amount          │
+│          category         │
+│      transaction_date     │
+│                           │
+│          Filters:         │
+│  payment_status='Pending' │
+│                           │
+│        446,350 rows       │
+│          (0.01s)          │
+└───────────────────────────┘

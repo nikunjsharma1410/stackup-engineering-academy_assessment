@@ -1,0 +1,180 @@
+┌─────────────────────────────────────┐
+│┌───────────────────────────────────┐│
+││    Query Profiling Information    ││
+│└───────────────────────────────────┘│
+└─────────────────────────────────────┘
+EXPLAIN ANALYZE SELECT e.full_name, e.department, e.role, p.project_name, p.status, p.budget, p.actual_cost,        t.amount, t.category, t.payment_status, t.transaction_date FROM employees e, projects p, transactions t WHERE e.employee_id = p.project_manager_id AND p.project_id = t.project_id   AND p.status NOT IN ('Completed', 'On Hold') AND t.payment_status = 'Pending'   AND t.amount > (SELECT AVG(amount) FROM transactions WHERE payment_status = 'Pending') ORDER BY e.department, t.amount DESC
+┌────────────────────────────────────────────────┐
+│┌──────────────────────────────────────────────┐│
+││              Total Time: 0.0153s             ││
+│└──────────────────────────────────────────────┘│
+└────────────────────────────────────────────────┘
+┌───────────────────────────┐
+│           QUERY           │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│      EXPLAIN_ANALYZE      │
+│    ────────────────────   │
+│           0 rows          │
+│          (0.00s)          │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│         PROJECTION        │
+│    ────────────────────   │
+│             #0            │
+│__internal_decompress_strin│
+│           g(#1)           │
+│             #2            │
+│             #3            │
+│__internal_decompress_strin│
+│           g(#4)           │
+│             #5            │
+│             #6            │
+│             #7            │
+│             #8            │
+│__internal_decompress_strin│
+│           g(#9)           │
+│            #10            │
+│                           │
+│        46,150 rows        │
+│          (0.00s)          │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│          ORDER_BY         │
+│    ────────────────────   │
+│      e.department ASC     │
+│       t.amount DESC       │
+│                           │
+│        46,150 rows        │
+│          (0.01s)          │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│         PROJECTION        │
+│    ────────────────────   │
+│             #0            │
+│__internal_compress_string_│
+│        uhugeint(#1)       │
+│             #2            │
+│             #3            │
+│__internal_compress_string_│
+│        uhugeint(#4)       │
+│             #5            │
+│             #6            │
+│             #7            │
+│             #8            │
+│__internal_compress_string_│
+│        uhugeint(#9)       │
+│            #10            │
+│                           │
+│        46,150 rows        │
+│          (0.00s)          │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│         PROJECTION        │
+│    ────────────────────   │
+│         full_name         │
+│         department        │
+│            role           │
+│        project_name       │
+│           status          │
+│           budget          │
+│        actual_cost        │
+│           amount          │
+│          category         │
+│       payment_status      │
+│      transaction_date     │
+│                           │
+│        46,150 rows        │
+│          (0.00s)          │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│         HASH_JOIN         │
+│    ────────────────────   │
+│      Join Type: INNER     │
+│                           │
+│        Conditions:        ├───────────────────────────────────────────┐
+│  project_id = project_id  │                                           │
+│                           │                                           │
+│        46,150 rows        │                                           │
+│          (0.01s)          │                                           │
+└─────────────┬─────────────┘                                           │
+┌─────────────┴─────────────┐                             ┌─────────────┴─────────────┐
+│      NESTED_LOOP_JOIN     │                             │         HASH_JOIN         │
+│    ────────────────────   │                             │    ────────────────────   │
+│      Join Type: INNER     │                             │      Join Type: INNER     │
+│                           │                             │                           │
+│        Conditions:        │                             │        Conditions:        │
+│     amount > SUBQUERY     ├──────────────┐              │       employee_id =       ├──────────────┐
+│                           │              │              │     project_manager_id    │              │
+│                           │              │              │                           │              │
+│        105,950 rows       │              │              │          239 rows         │              │
+│          (0.01s)          │              │              │          (0.00s)          │              │
+└─────────────┬─────────────┘              │              └─────────────┬─────────────┘              │
+┌─────────────┴─────────────┐┌─────────────┴─────────────┐┌─────────────┴─────────────┐┌─────────────┴─────────────┐
+│         TABLE_SCAN        ││         PROJECTION        ││         TABLE_SCAN        ││         TABLE_SCAN        │
+│    ────────────────────   ││    ────────────────────   ││    ────────────────────   ││    ────────────────────   │
+│    Table: transactions    ││ CASE  WHEN ((#1 > 1)) THEN││      Table: employees     ││      Table: projects      │
+│   Type: Sequential Scan   ││   ("error"('More than one ││   Type: Sequential Scan   ││   Type: Sequential Scan   │
+│                           ││      row returned by a    ││                           ││                           │
+│        Projections:       ││     subquery used as an   ││        Projections:       ││        Projections:       │
+│         project_id        ││     expression - scalar   ││        employee_id        ││     project_manager_id    │
+│       payment_status      ││     subqueries can only   ││         full_name         ││         project_id        │
+│           amount          ││    return a single row.   ││         department        ││           status          │
+│          category         ││          Use "SET         ││            role           ││        project_name       │
+│      transaction_date     ││ scalar_subquery_error_on_m││                           ││           budget          │
+│                           ││   ultiple_rows=false" to  ││                           ││        actual_cost        │
+│          Filters:         ││     revert to previous    ││                           ││                           │
+│  payment_status='Pending' ││   behavior of returning a ││                           ││          Filters:         │
+│                           ││ random row.')) ELSE #0 END││                           ││ (status NOT IN ('Completed│
+│                           ││                           ││                           ││       ', 'On Hold'))      │
+│                           ││                           ││                           ││                           │
+│        105,950 rows       ││           1 row           ││          990 rows         ││          239 rows         │
+│          (0.06s)          ││          (0.00s)          ││          (0.00s)          ││          (0.00s)          │
+└───────────────────────────┘└─────────────┬─────────────┘└───────────────────────────┘└───────────────────────────┘
+                             ┌─────────────┴─────────────┐
+                             │    UNGROUPED_AGGREGATE    │
+                             │    ────────────────────   │
+                             │        Aggregates:        │
+                             │        "first"(#0)        │
+                             │        count_star()       │
+                             │                           │
+                             │           1 row           │
+                             │          (0.00s)          │
+                             └─────────────┬─────────────┘
+                             ┌─────────────┴─────────────┐
+                             │         PROJECTION        │
+                             │    ────────────────────   │
+                             │             #0            │
+                             │                           │
+                             │           1 row           │
+                             │          (0.00s)          │
+                             └─────────────┬─────────────┘
+                             ┌─────────────┴─────────────┐
+                             │    UNGROUPED_AGGREGATE    │
+                             │    ────────────────────   │
+                             │    Aggregates: avg(#0)    │
+                             │                           │
+                             │           1 row           │
+                             │          (0.00s)          │
+                             └─────────────┬─────────────┘
+                             ┌─────────────┴─────────────┐
+                             │         PROJECTION        │
+                             │    ────────────────────   │
+                             │           amount          │
+                             │                           │
+                             │        446,350 rows       │
+                             │          (0.00s)          │
+                             └─────────────┬─────────────┘
+                             ┌─────────────┴─────────────┐
+                             │         TABLE_SCAN        │
+                             │    ────────────────────   │
+                             │    Table: transactions    │
+                             │   Type: Sequential Scan   │
+                             │    Projections: amount    │
+                             │                           │
+                             │          Filters:         │
+                             │  payment_status='Pending' │
+                             │                           │
+                             │        446,350 rows       │
+                             │          (0.02s)          │
+                             └───────────────────────────┘
