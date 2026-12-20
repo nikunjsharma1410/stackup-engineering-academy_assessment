@@ -232,6 +232,22 @@ def clean_employees(df: pd.DataFrame) -> pd.DataFrame:
     logger.info(f"Issue 5c - manager_id not found in employees: {orphan_manager.sum()} rows (manager_id set to blank)")
     df.loc[self_managed | orphan_manager, 'manager_id'] = None
 
+    # Quality summary: rows affected per fix type (Task 1.3 deliverable)
+    summary_rows = [
+        ("1", "Missing email", int(missing_email.sum()), "Filled with unknown@presight.ai"),
+        ("2", "Invalid hire_date placeholder (-999 / 99999-01-01)", int(invalid_date_mask.sum()), "Set to blank"),
+        ("3", "Negative years_experience", int(negative_exp.sum()), "Set to 0"),
+        ("4", "Junior salary outlier (above 20,000)", int(junior_high_salary.sum()), "Replaced with Junior median salary"),
+        ("5a", "Active employee reporting to an Inactive manager", int(active_with_inactive_mgr.sum()), "Reported only, none found"),
+        ("5b", "Employee managing themselves", int(self_managed.sum()), "manager_id set to blank"),
+        ("5c", "manager_id not found in employees", int(orphan_manager.sum()), "manager_id set to blank"),
+    ]
+    summary_lines = ["# Employee cleaning summary", "", f"Rows processed: {len(df)}", "",
+                     "| Issue | Description | Rows affected | Fix applied |", "|---|---|---|---|"]
+    summary_lines += [f"| {i} | {d} | {n} | {fx} |" for i, d, n, fx in summary_rows]
+    with open(os.path.join(OUTPUT_DIR, "employees_cleaning_summary.md"), "w") as fh:
+        fh.write("\n".join(summary_lines) + "\n")
+
     logger.info(f"Cleaning complete. Final row count: {len(df)}")
 
     return df
