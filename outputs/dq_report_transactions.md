@@ -1,6 +1,6 @@
 # Data Quality Report: transactions
 
-Run at 2026-12-20 10:34 UTC. Checks run: 6, passed: 6, failed: 0.
+Run at 2026-12-20 11:21 UTC. Checks run: 6, passed: 6, failed: 0.
 
 | Check | Status | Details |
 |---|---|---|
@@ -32,3 +32,4 @@ Run at 2026-12-20 10:34 UTC. Checks run: 6, passed: 6, failed: 0.
 | approver_name | 95.1% |
 | is_approved | 100.0% |
 | amount_aed | 100.0% |
+| transaction_year_month | 100.0% |

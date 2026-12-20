@@ -36,6 +36,7 @@ import pandas as pd
 import json
 import os
 import logging
+import time
 from datetime import datetime
 
 # ── Logging setup ──────────────────────────────────────────────────────────────
@@ -317,6 +318,9 @@ def enrich_transactions(
 
     # amount_aed: amount cast to float, nulls -> 0.0
     transactions['amount_aed'] = transactions['amount'].astype(float).fillna(0.0)
+
+    # transaction_year_month (YYYY-MM) for downstream monthly aggregation
+    transactions['transaction_year_month'] = pd.to_datetime(transactions['transaction_date'], errors='coerce').dt.strftime('%Y-%m')
 
     logger.info(f"Enriched {len(transactions)} transaction rows")
 
@@ -625,6 +629,28 @@ def write_dq_report(dq_result: dict, output_dir: str):
 # PIPELINE ENTRY POINT
 # ==============================================================================
 
+def write_pipeline_summary(row_counts, dq_results, null_amounts, null_approvers, elapsed):
+    """Write outputs/pipeline_summary.txt (Task 2.2): timestamp, row counts, decisions, run time."""
+    lines = ["PIPELINE SUMMARY", "=" * 60,
+             f"Run timestamp: {datetime.now().isoformat(timespec='seconds')}", "",
+             "Row counts (raw -> clean):"]
+    for name, (before, after) in row_counts.items():
+        lines.append(f"  {name}: {before} -> {after}")
+    lines += ["", "Data quality decisions:",
+        f"  - transactions: {null_amounts} null amount values stay NULL in 'amount' and become 0.0 in 'amount_aed'. Rows are not dropped, so project totals stay complete.",
+        f"  - transactions: {null_approvers} null approved_by values are kept (is_approved = False, approver_name blank), because an unapproved transaction is a valid business state.",
+        f"  - transactions: joins use explicit on= and how='left' keys, so the row count stays at {row_counts['transactions'][1]} (no duplication).",
+        "  - employees: issues 1-5 are detailed in employees_cleaning_summary.md (missing emails, invalid hire dates, negative experience, Junior salary outliers, reporting-line conflicts).",
+        "  - projects: null budget and actual_cost replaced with 0, status standardised and mapped to status_category."]
+    lines += ["", "Data quality framework results:"]
+    for name, res in dq_results.items():
+        lines.append(f"  {name}: {res.get('checks_passed')}/{res.get('checks_run')} checks passed")
+    lines += ["", f"Pipeline execution time: {elapsed:.2f} seconds"]
+    with open(os.path.join(OUTPUT_DIR, "pipeline_summary.txt"), "w") as fh:
+        fh.write("\n".join(lines) + "\n")
+    logger.info("Wrote pipeline_summary.txt")
+
+
 def run_pipeline():
     """
     Orchestrates the full ETL pipeline end to end.
@@ -632,6 +658,7 @@ def run_pipeline():
     """
     logger.info("=" * 60)
     logger.info("Starting ETL pipeline")
+    start_time = time.time()
     logger.info("=" * 60)
 
     # Step 1: Load raw data
@@ -661,6 +688,15 @@ def run_pipeline():
 
     # Step 5: Write outputs
     write_outputs(clean_projects, clean_emp, enriched_txn)
+    write_pipeline_summary(
+        {"projects": (len(raw_projects), len(clean_projects)),
+         "employees": (len(raw_employees), len(clean_emp)),
+         "transactions": (len(raw_transactions), len(enriched_txn))},
+        {"projects": dq_projects, "employees": dq_employees, "transactions": dq_transactions},
+        null_amounts=int(raw_transactions['amount'].isna().sum()),
+        null_approvers=int(raw_transactions['approved_by'].isna().sum()),
+        elapsed=time.time() - start_time,
+    )
 
     logger.info("Pipeline complete. Outputs written to: %s", OUTPUT_DIR)
 
