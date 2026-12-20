@@ -1,6 +1,8 @@
 # ---------- Stage 1: install the Python packages ----------
 FROM python:3.11-slim AS builder
 WORKDIR /build
+# requirements-etl.txt lists only what the ETL needs (pandas, numpy). The full
+# requirements.txt also installs Airflow, Spark and Kafka, which would make this image far larger.
 COPY requirements-etl.txt .
 RUN pip install --no-cache-dir --prefix=/install -r requirements-etl.txt
 

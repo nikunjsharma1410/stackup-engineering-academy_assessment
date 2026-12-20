@@ -9,3 +9,11 @@ services:
     volumes:
       - ./solutions/submissions/nikunj/03_big_data/airflow_dags:/opt/airflow/dags
       - ./solutions/submissions/nikunj/04_infrastructure:/opt/airflow/etl:ro
+
+  # Task 4.1 bonus: run the containerised ETL with  docker compose run --rm etl
+  # (profile "etl" keeps it out of a normal  docker compose up -d)
+  etl:
+    build: .
+    profiles: ["etl"]
+    volumes:
+      - ./outputs:/app/outputs

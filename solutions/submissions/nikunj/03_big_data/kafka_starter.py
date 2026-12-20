@@ -311,14 +311,7 @@ def main():
 
         consumer = build_consumer(TOPIC_EVENTS)
         summary  = run_consumer(consumer)
-        print("\nEvent summary:",         json.dump({
-            "run_at": datetime.utcnow().isoformat(),
-            "topic": TOPIC_EVENTS,
-            "total_messages_consumed": total_consumed,
-            "event_counts": summary,
-            "critical_escalations_forwarded": forwarded,
-            "throughput_msgs_per_sec": round(throughput, 2),
-        }, f, indent=2))
+        print("\nEvent summary:", json.dumps(summary, indent=2, default=str))
 
 
 if __name__ == "__main__":

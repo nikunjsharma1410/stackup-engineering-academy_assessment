@@ -1,6 +1,6 @@
 PIPELINE SUMMARY
 ============================================================
-Run timestamp: 2026-12-20T15:21:45
+Run timestamp: 2026-12-20T17:14:49
 
 Row counts (raw -> clean):
   projects: 500 -> 500
@@ -19,4 +19,4 @@ Data quality framework results:
   employees: 6/6 checks passed
   transactions: 6/6 checks passed
 
-Pipeline execution time: 0.57 seconds
+Pipeline execution time: 0.59 seconds
