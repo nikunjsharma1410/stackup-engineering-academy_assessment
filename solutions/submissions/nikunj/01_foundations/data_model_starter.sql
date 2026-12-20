@@ -324,145 +324,165 @@ JOIN dim_employee b
   AND a.valid_from < b.valid_to
   AND b.valid_from < a.valid_to;    -- Must return zero rows
 -- ===========================================================================
--- SECTION 3 — TASK 2.1: Answer five business questions
+-- SECTION 3 — TASK 2.1: Answer six business questions
 -- ===========================================================================
---
--- Write a SQL query to answer each question.
--- For each query, add a comment explaining your approach.
--- Queries must run without errors against your loaded data.
+-- Every query has an approach comment. They run against the warehouse built
+-- by Section 2 plus the cleaned projects file.
 
 -- ---------------------------------------------------------------------------
--- Q1. BUDGET PERFORMANCE
--- Which departments have spent more than 90% of their total budget across
--- all projects? Show department, total_budget, total_actual_cost,
--- spend_percentage, and whether they are over budget.
--- Order by spend_percentage descending.
+-- Q1. DEPARTMENT BUDGET PERFORMANCE
+-- Departments that spent more than 90% of their total budget (this also
+-- includes departments that are over budget).
 -- ---------------------------------------------------------------------------
-
--- Approach: aggregate budget and actual_cost per department directly from
--- the cleaned projects file, then filter using HAVING (not WHERE) since
--- we're filtering on an aggregated value computed after GROUP BY.
+-- Approach: sum budget and actual cost per department from the cleaned
+-- projects file, then filter with HAVING because the 90% test applies to the
+-- aggregated totals, not to single rows. NULLIF avoids division by zero.
 SELECT
     department,
     SUM(budget) AS total_budget,
     SUM(actual_cost) AS total_actual_cost,
-    ROUND(SUM(actual_cost) / SUM(budget) * 100, 2) AS spend_percentage,
-    SUM(actual_cost) > SUM(budget) AS is_over_budget
+    ROUND(SUM(actual_cost) / NULLIF(SUM(budget), 0) * 100, 2) AS spend_percentage,
+    SUM(actual_cost) > SUM(budget) AS over_budget
 FROM read_csv_auto('outputs/projects_clean.csv')
 GROUP BY department
-HAVING SUM(actual_cost) / SUM(budget) * 100 > 90
+HAVING SUM(actual_cost) / NULLIF(SUM(budget), 0) * 100 > 90
 ORDER BY spend_percentage DESC;
 
 
 -- ---------------------------------------------------------------------------
--- Q2. PROJECT MANAGER WORKLOAD
--- Which project managers are currently managing more than one active project
--- (status = 'In Progress')? Show their full name, email, number of active
--- projects, and the combined budget they are responsible for.
+-- Q2. PROJECT MANAGER WORKLOAD (current employee data)
+-- Managers currently overseeing more than three active projects.
 -- ---------------------------------------------------------------------------
-
--- Approach: bridge_employee_project links managers to their projects.
--- Join to dim_employee for name/email, dim_project for status filtering,
--- and back to the raw CSV for budget (not stored in the dimension).
+-- Approach: active means status = 'In Progress'. Join each project to its
+-- manager's CURRENT dim_employee row (is_current = TRUE), so a manager with
+-- several historical versions is counted once. Group by employee_id, not by
+-- name, so two people with the same name are never merged.
+-- Verified: the busiest manager has 3 in-progress projects, so no manager exceeds
+-- three and this query correctly returns zero rows on this dataset.
 SELECT
     e.full_name,
     e.email,
-    COUNT(DISTINCT bep.project_key) AS active_project_count,
-    SUM(p.budget) AS combined_budget
-FROM bridge_employee_project bep
+    COUNT(*) AS active_project_count,
+    SUM(p.budget) AS combined_budget_responsibility,
+    SUM(p.actual_cost) AS combined_actual_spend
+FROM read_csv_auto('outputs/projects_clean.csv') p
 JOIN dim_employee e
-    ON e.employee_key = bep.employee_key
-JOIN dim_project dp
-    ON dp.project_key = bep.project_key
-JOIN read_csv_auto('outputs/projects_clean.csv') p
-    ON p.project_id = dp.project_id
-WHERE bep.role_on_project = 'Manager'
-  AND dp.status = 'In Progress'
-GROUP BY e.full_name, e.email
-HAVING COUNT(DISTINCT bep.project_key) > 1
+    ON e.employee_id = p.project_manager_id
+   AND e.is_current = TRUE
+WHERE p.status = 'In Progress'
+GROUP BY e.employee_id, e.full_name, e.email
+HAVING COUNT(*) > 3
 ORDER BY active_project_count DESC;
 
 
 -- ---------------------------------------------------------------------------
 -- Q3. VENDOR CONCENTRATION RISK
--- Identify vendors who account for more than 30% of total transaction spend
--- across all projects. Show vendor_name, total_spend, percentage_of_total.
--- This is a risk indicator — flag these vendors in the output.
+-- Each vendor's share of total transaction spend with a risk flag:
+-- HIGH above 10%, MEDIUM from 5% to 10%, otherwise NORMAL.
 -- ---------------------------------------------------------------------------
-
--- Approach: join fact_transactions to dim_vendor, aggregate spend per vendor,
--- and compare against total spend across all transactions (via subquery).
--- Note: this dataset shows healthy vendor diversification — the top vendor
--- (QuantumByte) accounts for only 4.36% of total spend, well below the 30%
--- risk threshold, so this query correctly returns zero rows.
+-- Approach: aggregate per vendor in a CTE, then divide by the grand total.
+-- All vendors are listed with their flag (the NORMAL class only makes sense
+-- if they are shown), and the same result feeds the dashboard donut chart.
+-- In this data no vendor is above 5%, so every flag is NORMAL.
+WITH vendor_totals AS (
+    SELECT
+        dv.vendor_name,
+        SUM(ft.amount) AS total_spend,
+        COUNT(*) AS transaction_count
+    FROM fact_transactions ft
+    JOIN dim_vendor dv
+        ON dv.vendor_key = ft.vendor_key
+    GROUP BY dv.vendor_name
+)
 SELECT
-    dv.vendor_name,
-    SUM(ft.amount) AS total_spend,
-    ROUND(SUM(ft.amount) / (SELECT SUM(amount) FROM fact_transactions) * 100, 2) AS percentage_of_total
+    vendor_name,
+    total_spend,
+    transaction_count,
+    ROUND(total_spend / (SELECT SUM(total_spend) FROM vendor_totals) * 100, 2) AS percentage_of_total_spend,
+    CASE
+        WHEN total_spend / (SELECT SUM(total_spend) FROM vendor_totals) * 100 > 10 THEN 'HIGH'
+        WHEN total_spend / (SELECT SUM(total_spend) FROM vendor_totals) * 100 >= 5 THEN 'MEDIUM'
+        ELSE 'NORMAL'
+    END AS risk_flag
+FROM vendor_totals
+ORDER BY percentage_of_total_spend DESC;
+
+
+-- ---------------------------------------------------------------------------
+-- Q4. PROJECTS WITH OPEN FINANCIAL ISSUES
+-- Projects whose Pending or Disputed transactions total more than 50,000 AED.
+-- ---------------------------------------------------------------------------
+-- Approach: keep only open transactions (Pending or Disputed) before
+-- grouping, so the count and the value describe open items only. HAVING
+-- applies the 50,000 threshold to the per-project total. Amounts are in AED.
+SELECT
+    p.project_id,
+    p.project_name,
+    p.department,
+    p.status AS project_status,
+    COUNT(*) AS open_transaction_count,
+    SUM(ft.amount) AS open_transaction_value
 FROM fact_transactions ft
-JOIN dim_vendor dv
-    ON dv.vendor_key = ft.vendor_key
-GROUP BY dv.vendor_name
-HAVING SUM(ft.amount) / (SELECT SUM(amount) FROM fact_transactions) * 100 > 30
-ORDER BY percentage_of_total DESC;
+JOIN dim_project dp
+    ON dp.project_key = ft.project_key
+JOIN read_csv_auto('outputs/projects_clean.csv') p
+    ON p.project_id = dp.project_id
+WHERE ft.payment_status IN ('Pending', 'Disputed')
+GROUP BY p.project_id, p.project_name, p.department, p.status
+HAVING SUM(ft.amount) > 50000
+ORDER BY open_transaction_value DESC;
 
 
 -- ---------------------------------------------------------------------------
--- Q4. ESCALATION-TO-COMPLETION RATE
--- Using the events data (if loaded), calculate the percentage of projects
--- that had at least one escalation event during their lifecycle.
--- If events data is not available, use the transactions data instead:
--- calculate the percentage of projects with a 'Disputed' transaction.
--- Show project_id, project_name, status, had_issue (True/False).
+-- Q5. MONTHLY SPEND TREND WITH RUNNING TOTAL
+-- Spend per month and category, a running total inside each category and
+-- the month-over-month percentage change.
 -- ---------------------------------------------------------------------------
-
--- Approach: events_stream data isn't loaded into this schema (used in Pillar 3
--- with PySpark), so per the fallback instructions we use transactions data:
--- flag projects that have at least one 'Disputed' transaction using EXISTS
--- (a correlated subquery — checks per-project without full aggregation).
--- Verified: 434 of 500 projects (86.8%) have at least one disputed transaction,
--- consistent with a ~5% dispute rate across ~100 transactions per project average.
+-- Approach: build YYYY-MM from date_key (an integer such as 20240315), sum
+-- per month and category in a CTE, then use window functions per category:
+-- SUM() OVER for the running total and LAG() for the previous month.
+WITH monthly AS (
+    SELECT
+        substr(CAST(date_key AS VARCHAR), 1, 4) || '-' || substr(CAST(date_key AS VARCHAR), 5, 2) AS year_month,
+        category,
+        SUM(amount) AS monthly_spend
+    FROM fact_transactions
+    GROUP BY 1, 2
+)
 SELECT
-    dp.project_id,
-    dp.project_name,
-    dp.status,
-    EXISTS (
-        SELECT 1
-        FROM fact_transactions ft
-        WHERE ft.project_key = dp.project_key
-        AND ft.payment_status = 'Disputed'
-    ) AS had_issue
-FROM dim_project dp
-ORDER BY had_issue DESC, dp.project_id;
+    year_month,
+    category,
+    monthly_spend,
+    SUM(monthly_spend) OVER (PARTITION BY category ORDER BY year_month) AS running_total,
+    ROUND((monthly_spend - LAG(monthly_spend) OVER (PARTITION BY category ORDER BY year_month))
+          / NULLIF(LAG(monthly_spend) OVER (PARTITION BY category ORDER BY year_month), 0) * 100, 2) AS month_over_month_pct_change
+FROM monthly
+ORDER BY category, year_month;
 
 
 -- ---------------------------------------------------------------------------
--- Q5. MONTHLY SPEND TREND
--- Show the total transaction amount per month for the past 12 months,
--- broken down by category (Software, Consulting, Cloud Services, etc.)
--- Format the output as: year_month | category | total_amount | running_total
--- (running_total should accumulate within each category across months)
+-- Q6. EMPLOYEE COMPENSATION HISTORY ANALYSIS
+-- The 20 largest single salary increases, using the SCD2 history.
 -- ---------------------------------------------------------------------------
-
--- Approach: aggregate spend per month/category, then use a window function
--- (SUM() OVER PARTITION BY category ORDER BY month) to build a running total
--- that resets for each category and accumulates chronologically within it.
--- Verified manually: Cloud Services Aug (548,553) -> Sep total 1,122,842,
--- running_total 1,671,395 = 548,553 + 1,122,842. Math confirmed correct.
+-- Approach: self-join dim_employee. Version a is the previous version and
+-- version b is the next one: b starts the day after a ends (valid_to is
+-- inclusive in this table). Only real increases are kept, then the 20
+-- largest in AED are returned.
 SELECT
-    strftime(d.full_date, '%Y-%m') AS year_month,
-    ft.category,
-    SUM(ft.amount) AS total_amount,
-    SUM(SUM(ft.amount)) OVER (
-        PARTITION BY ft.category
-        ORDER BY strftime(d.full_date, '%Y-%m')
-    ) AS running_total
-FROM fact_transactions ft
-JOIN dim_date d
-    ON d.date_key = ft.date_key
-WHERE d.full_date >= (SELECT MAX(full_date) FROM dim_date JOIN fact_transactions ON dim_date.date_key = fact_transactions.date_key) - INTERVAL 12 MONTH
-GROUP BY year_month, ft.category
-ORDER BY ft.category, year_month;
+    a.employee_id,
+    a.full_name,
+    b.valid_from AS change_date,
+    a.salary AS previous_salary,
+    b.salary AS new_salary,
+    b.salary - a.salary AS increase_amount,
+    ROUND((b.salary - a.salary) / a.salary * 100, 2) AS increase_pct
+FROM dim_employee a
+JOIN dim_employee b
+    ON b.employee_id = a.employee_id
+   AND b.valid_from = a.valid_to + INTERVAL 1 DAY
+WHERE b.salary > a.salary
+ORDER BY increase_amount DESC
+LIMIT 20;
 
 
 -- ===========================================================================
