@@ -1,6 +1,6 @@
 # Data Quality Report: employees
 
-Run at 2026-12-13 08:24 UTC. Checks run: 6, passed: 6, failed: 0.
+Run at 2026-12-20 09:42 UTC. Checks run: 6, passed: 6, failed: 0.
 
 | Check | Status | Details |
 |---|---|---|
@@ -23,7 +23,7 @@ Run at 2026-12-13 08:24 UTC. Checks run: 6, passed: 6, failed: 0.
 | level | 100.0% |
 | hire_date | 99.2% |
 | salary | 100.0% |
-| manager_id | 100.0% |
+| manager_id | 99.4% |
 | region | 100.0% |
 | status | 100.0% |
 | years_experience | 100.0% |

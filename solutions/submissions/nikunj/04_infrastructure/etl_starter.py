@@ -220,6 +220,18 @@ def clean_employees(df: pd.DataFrame) -> pd.DataFrame:
     junior_median_salary = df[(df['level'] == 'Junior') & (~junior_high_salary)]['salary'].median()
     df.loc[junior_high_salary, 'salary'] = junior_median_salary
 
+    # Issue 5: Status / reporting-line conflicts. The file has no termination
+    # date, so 'status' is tested against the manager hierarchy instead.
+    df['status'] = df['status'].str.strip().str.title()
+    inactive_ids = set(df.loc[df['status'] == 'Inactive', 'employee_id'])
+    active_with_inactive_mgr = (df['status'] == 'Active') & df['manager_id'].isin(inactive_ids)
+    logger.info(f"Issue 5a - Active employees reporting to an Inactive manager: {active_with_inactive_mgr.sum()} rows (reported, no fix needed)")
+    self_managed = df['manager_id'] == df['employee_id']
+    orphan_manager = df['manager_id'].notna() & ~df['manager_id'].isin(df['employee_id']) & ~self_managed
+    logger.info(f"Issue 5b - Employees managing themselves: {self_managed.sum()} rows (manager_id set to blank)")
+    logger.info(f"Issue 5c - manager_id not found in employees: {orphan_manager.sum()} rows (manager_id set to blank)")
+    df.loc[self_managed | orphan_manager, 'manager_id'] = None
+
     logger.info(f"Cleaning complete. Final row count: {len(df)}")
 
     return df

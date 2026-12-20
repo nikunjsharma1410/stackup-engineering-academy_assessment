@@ -253,6 +253,18 @@ SET full_name = ec.full_name,
 FROM read_csv_auto('outputs/employees_clean.csv') ec
 WHERE dim_employee.employee_id = ec.employee_id;
 
+-- Reconcile the CURRENT salary with the cleaned employee data (DQ Issue 4).
+-- Three Junior employees had data-entry salary outliers in the source, and the
+-- history file inherited the same bad value in the latest version. The current
+-- version takes the cleaned salary; earlier versions stay exactly as recorded.
+UPDATE dim_employee
+SET salary = ec.salary,
+    change_reason = change_reason || ' | current salary reset to cleaned value (Junior outlier, DQ Issue 4)'
+FROM read_csv_auto('outputs/employees_clean.csv') ec
+WHERE dim_employee.employee_id = ec.employee_id
+  AND dim_employee.is_current = TRUE
+  AND dim_employee.salary <> ec.salary;
+
 -- Load bridge_employee_project — link project managers to their projects
 INSERT INTO bridge_employee_project
 SELECT

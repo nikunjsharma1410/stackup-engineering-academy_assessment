@@ -1,13 +1,13 @@
 employee_id,full_name,email,department,role,level,hire_date,salary,manager_id,region,status,years_experience
-EMP0001,Anjali Desai,anjali.desai@presight.ai,Operations,Senior Data Engineer,Mid,2019-08-06,17839.0,EMP0000,Abu Dhabi,Active,6
-EMP0002,Mohammed Mansour,mohammed.mansour@presight.ai,Operations,Senior Data Engineer,Senior,2014-08-20,33928.0,EMP0000,Dubai,Active,11
-EMP0003,Adam Rahman,adam.rahman@presight.ai,Legal,Compliance Analyst,Mid,2021-02-17,18763.0,EMP0000,Abu Dhabi,Active,4
-EMP0004,Fatima Al Suwaidi,fatima.al.suwaidi@presight.ai,Procurement,Procurement Analyst,Mid,2024-05-30,20100.0,EMP0000,Dubai,Active,2
-EMP0005,Priya Chen,priya.chen@presight.ai,Procurement,Procurement Analyst,Junior,2024-02-21,14370.0,EMP0000,Abu Dhabi,Active,0
+EMP0001,Anjali Desai,anjali.desai@presight.ai,Operations,Senior Data Engineer,Mid,2019-08-06,17839.0,,Abu Dhabi,Active,6
+EMP0002,Mohammed Mansour,mohammed.mansour@presight.ai,Operations,Senior Data Engineer,Senior,2014-08-20,33928.0,,Dubai,Active,11
+EMP0003,Adam Rahman,adam.rahman@presight.ai,Legal,Compliance Analyst,Mid,2021-02-17,18763.0,,Abu Dhabi,Active,4
+EMP0004,Fatima Al Suwaidi,fatima.al.suwaidi@presight.ai,Procurement,Procurement Analyst,Mid,2024-05-30,20100.0,,Dubai,Active,2
+EMP0005,Priya Chen,priya.chen@presight.ai,Procurement,Procurement Analyst,Junior,2024-02-21,14370.0,,Abu Dhabi,Active,0
 EMP0006,Rohan Murthy,rohan.murthy@presight.ai,HR,Learning & Development,Mid,2024-03-28,22749.0,EMP0036,Dubai,Active,2
 EMP0007,Abdulla Farooq,abdulla.farooq@presight.ai,HR,HR Analyst,Senior,2021-07-25,28752.0,EMP0019,Abu Dhabi,Active,5
 EMP0008,Kavya Mehta,kavya.mehta@presight.ai,Operations,Supply Chain Analyst,Senior,2013-05-18,35532.0,EMP0010,Abu Dhabi,Active,12
-EMP0009,Eman Saeed,eman.saeed@presight.ai,Legal,Compliance Analyst,Mid,2020-01-26,21174.0,EMP0009,Abu Dhabi,Active,5
+EMP0009,Eman Saeed,eman.saeed@presight.ai,Legal,Compliance Analyst,Mid,2020-01-26,21174.0,,Abu Dhabi,Active,5
 EMP0010,Ravi Joshi,ravi.joshi@presight.ai,Legal,Legal Analyst,Mid,2023-01-06,21334.0,EMP0045,Dubai,Active,4
 EMP0011,Mariam Najjar,mariam.najjar@presight.ai,HR,Learning & Development,Junior,2022-05-15,13295.0,EMP0034,Dubai,Active,3
 EMP0012,Reem Najjar,reem.najjar@presight.ai,Sustainability,Data Analyst,Senior,2020-09-29,31126.0,EMP0002,Dubai,Active,7
