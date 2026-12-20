@@ -1,8 +1,8 @@
 PRESIGHT ETL PIPELINE REPORT
 ============================================================
-DAG run:        manual__2026-12-20T00:00:00+00:00
-Logical date:   2026-12-20T00:00:00+00:00
-Report written: 2026-12-20 18:19:43 UTC
+DAG run:        manual__2026-12-20T18:27:23+00:00
+Logical date:   2026-12-20T18:27:23+00:00
+Report written: 2026-12-20 18:27:34 UTC
 DQ gate:        passed (no critical failures)
 
 ROW COUNTS (raw -> clean)
